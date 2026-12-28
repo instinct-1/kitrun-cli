@@ -50,3 +50,14 @@ terms:
   - term: skill selector
     definition: A name that selects an individual skill or a skill profile. An explicit prefix identifies the intended type.
     see: [skill, skill profile]
+
+  - term: native configuration
+    definition: The settings a harness loads when the user starts it directly.
+
+  - term: managed thread
+    definition: A native Codex conversation that Kitrun tracks by thread ID, original location, and launch selections.
+    see: [harness]
+
+  - term: thread adoption
+    definition: The first successful Kitrun resume of an accessible Codex conversation that Kitrun did not previously track.
+    see: [managed thread]

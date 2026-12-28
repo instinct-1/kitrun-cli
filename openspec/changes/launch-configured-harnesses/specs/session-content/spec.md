@@ -36,7 +36,7 @@ Kitrun SHALL include repository skills automatically. Repository skills take pre
 
 ### Requirement: Complete harness variants
 
-Kitrun SHALL select `<skillsDir>/<skill>/<harness>/` when present. Otherwise it SHALL use `<skillsDir>/<skill>/`. The selected directory SHALL contain `SKILL.md` and supply its own resources.
+For skills under the configured skills root, Kitrun SHALL select `<skillsDir>/<skill>/<harness>/` when present. Otherwise it SHALL use `<skillsDir>/<skill>/`. The selected directory SHALL contain `SKILL.md` and supply its own resources.
 
 #### Scenario: Shared and specialized copies
 
@@ -75,3 +75,12 @@ Kitrun SHALL include standing instructions on every launch. `-i` and `--instruct
 
 - **WHEN** the user selects several instruction profiles
 - **THEN** the harness receives the standing instructions and each selected profile.
+
+### Requirement: Selection during migration
+
+Kitrun SHALL accept a native personal skill by name without requiring a copy in `skillsDir`. An explicit skill or hook selection SHALL replace only its personal category. Repository skill precedence and standing instructions still apply.
+
+#### Scenario: Narrow a native session
+
+- **WHEN** the user selects one native personal skill immediately after onboarding
+- **THEN** the session retains its repository skills and inherited configuration for other categories.

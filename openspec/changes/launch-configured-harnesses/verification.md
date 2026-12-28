@@ -2,7 +2,7 @@
 
 Run the first live checks in Codex on macOS. Use a disposable home and repository with fixture settings, a personal skills root, and the repository OpenSpec skills. For the platform matrix, repeat on Linux with a platform-appropriate hook.
 
-An independent verifier records the tested build, harness version, platform, observed outcome, and pass or fail for each scenario. Save sanitized transcripts, file comparisons, or notification captures under the indicated evidence directory. These are planned checks. No live evidence exists yet.
+An independent verifier records the tested build, harness version, platform, observed outcome, and pass or fail for each scenario. Save sanitized transcripts, file comparisons, or notification captures under the indicated evidence directory. These checks require a Kitrun candidate build. The native Codex experiments in design.md establish adapter feasibility only.
 
 ## configuration: Explicit onboarding
 
@@ -138,7 +138,7 @@ An independent verifier records the tested build, harness version, platform, obs
 
 - **Surface:** cli
 - **Drive:** First run `kitrun codex` on macOS. Then launch each of codex, claude, kimi, grok, and opencode on each platform from a fixture repo with aliases disabled.
-- **Pass:** Each native harness opens the fixture repository and accepts a prompt. Record platform and harness versions for every run.
+- **Pass:** Each installed executable opens its native terminal interface in the fixture repository, accepts a prompt, and handles its own native commands. Record platform and harness versions for every run.
 - **Evidence:** evidence/native-harness-matrix/
 - **Scope:** harness-launch
 
@@ -247,3 +247,131 @@ An independent verifier records the tested build, harness version, platform, obs
 - **Pass:** The bare session receives only the standing fixture. The explicit launch receives both.
 - **Evidence:** evidence/choose-instruction-activation/
 - **Scope:** guided-installation
+
+## configuration: Native configuration inheritance
+
+### Scenario: First launch on a configured machine
+
+- **Surface:** cli
+- **Drive:** In a disposable, signed-in account, run plain `codex` first. Record the model, account identity, skill list, hook marker, and approval preference. Run `kitrun init`, then `kitrun codex`, in the same repository.
+- **Pass:** Init reports Codex and its configuration. Both launches complete a turn with the same account and settings. No new sign-in is required. Native configuration files are unchanged.
+- **Evidence:** evidence/first-launch-on-a-configured-machine/
+- **Scope:** configuration
+
+### Scenario: Unset and empty personal defaults
+
+- **Surface:** cli
+- **Drive:** Trigger the same event with the hooks default omitted, then with an explicitly empty hook list. Compare a direct Codex launch and inspect skill and model selections.
+- **Pass:** Only the empty-list Kitrun session suppresses the hook. Other categories match their baseline and direct Codex still fires it.
+- **Evidence:** evidence/unset-and-empty-personal-defaults/
+- **Scope:** configuration
+
+### Scenario: Alternative base configuration
+
+- **Surface:** cli
+- **Drive:** Give the ordinary base and a dotfiles base different model defaults. Select the dotfiles base. Preview with and without an explicit model mapping.
+- **Pass:** The preview identifies the dotfiles base, the effective model, and the source of any override.
+- **Evidence:** evidence/alternative-base-configuration/
+- **Scope:** configuration
+
+## configuration: Configured paths
+
+### Scenario: Paths independent of the launch directory
+
+- **Surface:** cli
+- **Drive:** Set DOTFILES to a directory with spaces. Use `$DOTFILES` for the executable, `${DOTFILES}` for skillsDir, and a relative profilesDir. Preview from two repositories. Repeat with a leading `~/`.
+- **Pass:** Both previews resolve identical absolute paths for each configuration. A real launch executes the intended fixture helper.
+- **Evidence:** evidence/paths-independent-of-the-launch-directory/
+- **Scope:** configuration
+
+### Scenario: Missing path variable
+
+- **Surface:** cli
+- **Drive:** Unset DOTFILES, then set it to an empty string. In each case run a launch and preview with `${DOTFILES}/bin/helper` in the command field.
+- **Pass:** All four calls exit nonzero, identify DOTFILES and command, and leave both recording executables untouched.
+- **Evidence:** evidence/missing-path-variable/
+- **Scope:** configuration
+
+## session-content: Selection during migration
+
+### Scenario: Narrow a native session
+
+- **Surface:** cli
+- **Drive:** Install tutor and AWS fixtures only in Codex's normal personal skill location. Compare a bare launch, `kitrun codex -s socratic-tutor`, and `kitrun codex -H quiet`. Include a repository skill and a native hook.
+- **Pass:** The skill flag removes the personal AWS fixture and retains the repository skill and native hook. The hook flag replaces the native hook and retains the baseline skills. Sign-in, model, and preferences persist.
+- **Evidence:** evidence/narrow-a-native-session/
+- **Scope:** session-content
+
+## harness-launch: Shared targets and harness defaults
+
+### Scenario: Target defaults per harness
+
+- **Surface:** cli
+- **Drive:** Configure two targets and set the first as the Codex default. Give the first target separate Codex and Claude bindings and models. Preview bare Codex, Claude on the first target, and Codex on the second target.
+- **Pass:** Each preview resolves the expected target, binding, and exact model ID. Both harnesses on the first target reference the same shared helper.
+- **Evidence:** evidence/target-defaults-per-harness/
+- **Scope:** harness-launch
+
+### Scenario: Unsupported target for harness
+
+- **Surface:** cli
+- **Drive:** Request a Claude-only target from Codex with a recording credential helper.
+- **Pass:** The error identifies both names. Neither credentials nor Codex are invoked.
+- **Evidence:** evidence/unsupported-target-for-harness/
+- **Scope:** harness-launch
+
+## harness-launch: Credential helper invocation
+
+### Scenario: Literal arguments and helper failure
+
+- **Surface:** cli
+- **Drive:** Use a helper with a literal argument containing spaces and a dollar sign. Return a synthetic token with a newline. Repeat with a nonzero helper exit and exactly the same argv.
+- **Pass:** The child receives the exact token on success. On failure Kitrun reports the helper and variable and starts no harness.
+- **Evidence:** evidence/literal-arguments-and-helper-failure/
+- **Scope:** harness-launch
+
+## harness-launch: Codex resume picker and adoption
+
+### Scenario: Worktree and directory lookup
+
+- **Surface:** cli
+- **Drive:** Start two managed threads in one worktree, one in a sibling worktree, and one outside Git. Open the picker from a subdirectory of the first worktree, the outside directory, and an unused directory.
+- **Pass:** The first list has the two matching entries in descending activity order with title, activity, and target. The outside directory has one. The unused directory reports no matches and exits.
+- **Evidence:** evidence/worktree-and-directory-lookup/
+- **Scope:** harness-launch
+
+### Scenario: Adopt a native conversation
+
+- **Surface:** cli
+- **Drive:** Create a thread in plain Codex. From another worktree run `kitrun codex --resume <thread-id> -s socratic-tutor`. Check the thread context and reopen both pickers.
+- **Pass:** The original thread continues with the tutor selection. Only its original worktree lists it as managed.
+- **Evidence:** evidence/adopt-a-native-conversation/
+- **Scope:** harness-launch
+
+## harness-launch: Resume selections
+
+### Scenario: Refresh or replace a saved profile
+
+- **Surface:** cli
+- **Drive:** Edit an adopted thread's hook profile and resume. Remove it and retry. Then resume with `-H buzzer`. Change unrelated harness defaults between runs.
+- **Pass:** The updated hook runs on the first resume. The missing profile stops the second. The third keeps the thread and other saved selections and runs only the replacement hook.
+- **Evidence:** evidence/refresh-or-replace-a-saved-profile/
+- **Scope:** harness-launch
+
+### Scenario: Switch targets on resume
+
+- **Surface:** cli
+- **Drive:** Resume on a target that maps the saved model name to a different ID. Try another target without that mapping. Retry with `--model` set to an available name.
+- **Pass:** The first uses the new exact ID. The second lists the available model names before launch. The third resumes the same thread with the requested model.
+- **Evidence:** evidence/switch-targets-on-resume/
+- **Scope:** harness-launch
+
+## harness-launch: Interrupted Codex history
+
+### Scenario: Resume after forced interruption
+
+- **Surface:** cli
+- **Drive:** Complete a turn with a unique marker and known reply. Block the next provider response, forcibly terminate Codex, then use `kitrun codex --resume` and submit a fresh turn.
+- **Pass:** The picker finds the original thread. The fresh turn includes the completed marker and reply, uses the current selected skills, and receives a response.
+- **Evidence:** evidence/resume-after-forced-interruption/
+- **Scope:** harness-launch

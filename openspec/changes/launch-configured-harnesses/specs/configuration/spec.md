@@ -37,3 +37,36 @@ Kitrun SHALL apply the defaults configured for the selected harness on a bare la
 
 - **WHEN** the user runs `kitrun codex` without selection flags
 - **THEN** the session uses the configured Codex target, model, skills, hooks, and instructions.
+
+### Requirement: Native configuration inheritance
+
+Kitrun SHALL detect installed harnesses during `init` and report the native configurations it finds. Each harness SHALL inherit its native settings unless a Kitrun setting or launch flag overrides that category. Users MAY select a different native base configuration per harness.
+
+#### Scenario: First launch on a configured machine
+
+- **WHEN** a user accepts init defaults on a machine with a configured Codex installation
+- **THEN** a bare Kitrun launch preserves the native sign-in, model, personal skills, hooks, and preferences.
+
+#### Scenario: Unset and empty personal defaults
+
+- **WHEN** a native personal hook is enabled and the Kitrun hook default changes from unset to an empty list
+- **THEN** the unset default inherits the hook. The empty list disables personal hooks for the Kitrun launch only.
+
+#### Scenario: Alternative base configuration
+
+- **WHEN** the user explicitly selects a different native base for Codex
+- **THEN** Kitrun uses that file for inherited settings and identifies the file and any overrides in the preview.
+
+### Requirement: Configured paths
+
+Kitrun SHALL expand a leading `~/`, `$NAME`, and `${NAME}` in `skillsDir`, `profilesDir`, and credential executable paths. It SHALL read variables from its startup environment and resolve relative paths against the directory containing `settings.jsonc`.
+
+#### Scenario: Paths independent of the launch directory
+
+- **WHEN** settings use environment or relative paths and the user launches from another repository
+- **THEN** Kitrun finds the configured files, including paths containing spaces.
+
+#### Scenario: Missing path variable
+
+- **WHEN** a configured path references an unset or empty environment variable
+- **THEN** launch and dry-run fail before starting the helper or harness. The error identifies the variable and the field.

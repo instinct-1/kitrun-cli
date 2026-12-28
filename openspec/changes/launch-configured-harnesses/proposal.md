@@ -2,11 +2,13 @@
 
 ## Why
 
-Launching a coding harness currently requires a shell alias, shared steering files, and a machine-wide collection of skills. A user needs to select a small working set for one session and see exactly what will load.
+Users launch coding harnesses with native settings or custom shell aliases. A user needs to select a small working set for one session and see exactly what will load.
 
 ## What Changes
 
 - Introduce Kitrun, a Rust CLI for macOS and Linux. Support Codex, Claude, Kimi, Grok, and OpenCode.
+- Inherit native settings at onboarding. Let users adopt one category at a time.
+- Resume managed Codex conversations by worktree or thread ID and adopt existing native threads.
 - Keep machine settings separate from reusable profiles. Select skills, hooks, instructions, connection targets, and models per launch.
 - Provide guided installers as on-demand skills. Start live verification with Codex on macOS.
 
@@ -16,7 +18,7 @@ Launching a coding harness currently requires a shell alias, shared steering fil
 
 - `configuration` owns explicit onboarding, paths, and harness defaults.
 - `session-content` owns skill resolution, repository precedence, native hooks, and instructions.
-- `harness-launch` owns target and model resolution, credentials, previews, native arguments, and isolation.
+- `harness-launch` owns target and model resolution, credentials, previews, native arguments, isolation, and Codex conversation history.
 - `guided-installation` owns the three installer skills and the files they create.
 
 ## Impact
