@@ -17,13 +17,13 @@ terms:
   - term: harness variant
     definition: A complete skill directory named for a harness under the skill's root directory. Kitrun selects it when present.
 
-  - term: skill catalog
-    definition: An optional file named skill-catalog.jsonc in the profile directory. It maps individual skill names to directory paths.
-    see: [skill directory, profile directory]
+  - term: skills root
+    definition: The configured directory that holds personal skills. Each immediate subdirectory is named for one skill.
+    see: [skill directory, harness variant]
 
   - term: skill profile
-    definition: A named list of individual skills to load together.
-    see: [skill]
+    definition: A named list of skill names to load together, stored under skills/ in the profile directory.
+    see: [skill, profile directory]
 
   - term: hook profile
     definition: A named directory that holds native hook definitions in a separate subdirectory for each supported harness.
