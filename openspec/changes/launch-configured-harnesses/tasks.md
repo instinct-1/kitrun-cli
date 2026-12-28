@@ -22,7 +22,7 @@
 ## 3. Guided installation
 
 - [x] 3.1 Expose the three installers through kitrun-admin. Check their availability in admin and ordinary sessions.
-- [ ] 3.2 Install skills from GitHub, a local directory, and a description. Verify the selected files and profile memberships in fresh sessions.
+- [x] 3.2 Install skills from GitHub, a local directory, and a description. Verify the selected files and profile memberships in fresh sessions.
 - [x] 3.3 Install a native hook and two instruction profiles. Run the notification and instruction activation checks.
 
 ## 4. Platform and harness coverage
