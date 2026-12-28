@@ -12,3 +12,8 @@ macOS 27.3 arm64, Grok 1.0.112, Kitrun debug candidate with production source at
   "model": "claude-sonnet-4-6"
 }
 ```
+
+A subsequent candidate refreshed the current skill metadata in Grok's
+launch-local system prompt. The verifier's same native picker scenario then
+completed. The resumed provider request had alpha=true (historical selection),
+beta=true (current selection), prior=true and first=true. The beta hook fired.

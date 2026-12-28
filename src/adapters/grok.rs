@@ -247,6 +247,26 @@ fn apply_instructions(
     resume_id: Option<&str>,
 ) -> Result<()> {
     let mut text = instructions(plan)?;
+    // Grok retains the initial skill listing in the conversation. Supply the
+    // current selection separately while preserving those historical messages.
+    if resume_id.is_some() && plan.manage_skills {
+        text.push_str(
+            "\n\nCurrent session skills (this selection replaces earlier skill listings):\n",
+        );
+        for skill in &plan.skills {
+            let path = skill.path.join("SKILL.md");
+            let manifest = fs::read_to_string(&path)
+                .with_context(|| format!("reading Grok skill {}", path.display()))?;
+            text.push_str(&format!("\n{}: {}\n", skill.name, path.display()));
+            let mut lines = manifest.lines();
+            if lines.next().is_some_and(|line| line.trim() == "---") {
+                for line in lines.map_while(|line| (line.trim() != "---").then_some(line)) {
+                    text.push_str(line);
+                    text.push('\n');
+                }
+            }
+        }
+    }
     if !text.is_empty() {
         text = format!(
             "{INSTRUCTIONS_START}\n{}\n{INSTRUCTIONS_END}",
