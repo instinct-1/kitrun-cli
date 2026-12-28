@@ -195,6 +195,19 @@ fn run() -> Result<i32> {
         .env("KITRUN_SETTINGS", &plan.settings_path)
         .env("KITRUN_SKILLS_DIR", &plan.skills_dir)
         .env("KITRUN_PROFILES_DIR", &plan.profiles_dir);
+    let mut native_args = opts
+        .get_many::<OsString>("native")
+        .into_iter()
+        .flatten()
+        .peekable();
+    // OpenCode defines the session flag on both the TUI and its run subcommand.
+    if harness == "opencode"
+        && native_args
+            .peek()
+            .is_some_and(|arg| arg.as_os_str() == "run")
+    {
+        command.arg(native_args.next().unwrap());
+    }
     let resume = record.as_ref().map(|r| r.id.as_str());
     if harness == "codex" {
         codex::prepare(&mut command, &plan, &run, resume)?;
@@ -207,9 +220,7 @@ fn run() -> Result<i32> {
             monitor.as_ref().and_then(|m| m.id.as_deref()),
         )?;
     }
-    if let Some(args) = opts.get_many::<OsString>("native") {
-        command.args(args);
-    }
+    command.args(native_args);
     credentials(&plan, &mut command)?;
     let mut child = command
         .spawn()

@@ -75,27 +75,6 @@ fn write_private(path: &Path, content: &str) -> Result<()> {
         .with_context(|| format!("writing {}", path.display()))
 }
 
-fn unsupported_content(plan: &Plan, harness: &str) -> Result<()> {
-    if plan.manage_skills || plan.selection.ignore_repo_skills {
-        bail!("{harness} selective skill isolation is not yet supported");
-    }
-    if plan.manage_hooks {
-        bail!("{harness} selective hook isolation is not yet supported");
-    }
-    Ok(())
-}
-
-fn unsupported_target(plan: &Plan, harness: &str) -> Result<()> {
-    if plan.target.is_some()
-        || plan.provider.is_some()
-        || plan.region.is_some()
-        || plan.model_id.is_some()
-    {
-        bail!("{harness} target configuration is not yet supported safely");
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -164,7 +143,6 @@ mod tests {
             assert_eq!(args(&command), vec!["--session-id", "new"]);
         }
     }
-
 
     #[test]
     fn kimi_exposes_effective_skills_in_a_private_directory() {

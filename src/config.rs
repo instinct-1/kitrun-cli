@@ -113,86 +113,19 @@ pub fn init(profiles_dir: Option<&Path>) -> Result<()> {
     Ok(())
 }
 
-// Strip comments and trailing commas without modifying quoted strings.
-fn jsonc(text: &str) -> Result<String> {
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    let mut string = false;
-    let mut escape = false;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if string {
-            out.push(b);
-            if escape {
-                escape = false;
-            } else if b == b'\\' {
-                escape = true;
-            } else if b == b'"' {
-                string = false;
-            }
-            i += 1;
-            continue;
-        }
-        if b == b'"' {
-            string = true;
-            out.push(b);
-            i += 1;
-        } else if b == b'/' && bytes.get(i + 1) == Some(&b'/') {
-            i += 2;
-            while i < bytes.len() && bytes[i] != b'\n' {
-                i += 1;
-            }
-            out.push(b' ');
-        } else if b == b'/' && bytes.get(i + 1) == Some(&b'*') {
-            i += 2;
-            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                i += 1;
-            }
-            if i + 1 >= bytes.len() {
-                bail!("unterminated JSONC comment");
-            }
-            i += 2;
-            out.push(b' ');
-        } else {
-            out.push(b);
-            i += 1;
-        }
-    }
-    let mut clean = Vec::with_capacity(out.len());
-    let mut in_string = false;
-    let mut escaped = false;
-    for (i, b) in out.iter().copied().enumerate() {
-        if in_string {
-            clean.push(b);
-            if escaped {
-                escaped = false;
-            } else if b == b'\\' {
-                escaped = true;
-            } else if b == b'"' {
-                in_string = false;
-            }
-            continue;
-        }
-        if b == b'"' {
-            in_string = true;
-        }
-        if b == b','
-            && out[i + 1..]
-                .iter()
-                .copied()
-                .find(|v| !v.is_ascii_whitespace())
-                .is_some_and(|v| v == b']' || v == b'}')
-        {
-            continue;
-        }
-        clean.push(b);
-    }
-    Ok(String::from_utf8(clean)?)
+fn jsonc(text: &str) -> Result<serde_json::Value> {
+    let options = jsonc_parser::ParseOptions {
+        allow_loose_object_property_names: false,
+        ..Default::default()
+    };
+    jsonc_parser::parse_to_serde_value(text, &options)?.context("Empty JSONC document")
 }
+
 pub(crate) fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<T> {
     let data = fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-    serde_json::from_str(&jsonc(&data)?).with_context(|| format!("parsing {}", path.display()))
+    jsonc(&data)
+        .and_then(|v| Ok(serde_json::from_value(v)?))
+        .with_context(|| format!("parsing {}", path.display()))
 }
 fn path_value(value: &str, field: &str, base: &Path) -> Result<PathBuf> {
     let mut result = String::new();
@@ -667,12 +600,9 @@ mod tests {
     use super::*;
     #[test]
     fn jsonc_preserves_strings_and_removes_comments() {
-        let parsed: serde_json::Value = serde_json::from_str(
-            &jsonc(
-                r#"{ "url": "https://host/x,]", /* comment */ "x": [1,2,], // line
+        let parsed = jsonc(
+            r#"{ "url": "https://host/x,]", /* comment */ "x": [1,2,], // line
     }"#,
-            )
-            .unwrap(),
         )
         .unwrap();
         assert_eq!(parsed["url"], "https://host/x,]");
