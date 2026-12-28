@@ -1,0 +1,1 @@
+Grok 1.0.112, macOS arm64. Direct and selected discovery were exercised using a disposable native configuration and a local provider. A selected hook emitted a marker. A resumed turn retained the native session ID and received updated instructions. This run did not cover a signed-in account.

@@ -1,0 +1,1 @@
+Ubuntu 24.04.5 aarch64, Grok 1.0.112, Kitrun f338fbb. In a trusted native TUI the selected pulse hook ran once. Neither baseline personal hook ran and unselected personal skills were suppressed. Native inspect still listed the Claude-compatible hook registration.

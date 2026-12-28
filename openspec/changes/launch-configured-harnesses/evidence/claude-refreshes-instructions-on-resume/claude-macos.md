@@ -1,0 +1,1 @@
+Claude Code 2.1.351, macOS arm64. A local Messages fixture served a first and a resumed turn. The native ID was unchanged and the resumed input included updated instructions. A selected native hook wrote its fixture marker.

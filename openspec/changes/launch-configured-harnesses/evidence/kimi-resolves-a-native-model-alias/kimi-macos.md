@@ -1,0 +1,1 @@
+Kimi 2.11.0, macOS arm64. A local provider received the configured exact model ID and synthetic credential. The Kimi TUI resumed the same ID with other-id. Its request retained the earlier prompt and reply and included current skill text.
