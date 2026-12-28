@@ -35,3 +35,18 @@ terms:
   - term: standing instructions
     definition: Instructions that Kitrun includes in every session, including sessions that select additional instruction profiles.
     see: [instruction profile]
+
+  - term: target
+    definition: A named connection configuration with a provider or endpoint, credential settings, and model mappings for a harness.
+    see: [harness, model name]
+
+  - term: model name
+    definition: A name that the user selects across targets. Each target maps it to an exact model ID.
+
+  - term: repository skill
+    definition: A skill supplied by the current repository.
+    see: [skill]
+
+  - term: skill selector
+    definition: A name that selects an individual skill or a skill profile. An explicit prefix identifies the intended type.
+    see: [skill, skill profile]

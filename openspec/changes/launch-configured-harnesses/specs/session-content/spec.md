@@ -1,0 +1,77 @@
+# Spec Delta
+
+## Purpose
+
+Each session exposes the skills, hooks, and instructions selected for the current task.
+
+## ADDED Requirements
+
+### Requirement: Skill selection
+
+Kitrun SHALL accept individual skills and skill profiles through `-s` or `--skills`. A skill profile is a JSONC list in `profilesDir/skills/<name>.jsonc`. Explicit selections replace default skill selections for this launch. Kitrun SHALL accept repeated flags and comma-separated names and load each resulting skill once.
+
+#### Scenario: Limited selection
+
+- **WHEN** the user selects `socratic-tutor` with OpenSpec skills in the repository
+- **THEN** the harness exposes the tutor and repository skills. An unselected personal AWS skill is absent.
+
+#### Scenario: Overlapping profiles
+
+- **WHEN** the user selects two profiles and an individual skill with overlapping names in their expanded lists
+- **THEN** the session contains the union of the selected skills.
+
+#### Scenario: Ambiguous selector
+
+- **WHEN** an unqualified name matches both a personal skill and a profile
+- **THEN** Kitrun stops and names the explicit `skill:` and `profile:` alternatives.
+
+### Requirement: Repository precedence
+
+Kitrun SHALL include repository skills automatically. Repository skills take precedence by name. `--ignore repo-skills` SHALL exclude repository skills for the current launch.
+
+#### Scenario: Repository collision and exclusion
+
+- **WHEN** a selected skill and a repository skill share a name
+- **THEN** the repository copy loads by default. With `--ignore repo-skills`, the selected personal copy loads and repository-only skills are absent.
+
+### Requirement: Complete harness variants
+
+Kitrun SHALL select `<skillsDir>/<skill>/<harness>/` when present. Otherwise it SHALL use `<skillsDir>/<skill>/`. The selected directory SHALL contain `SKILL.md` and supply its own resources.
+
+#### Scenario: Shared and specialized copies
+
+- **WHEN** a skill has a Codex variant and a shared copy with distinct resources
+- **THEN** Codex uses only the variant. A harness without a variant uses the shared copy.
+
+#### Scenario: Broken override
+
+- **WHEN** the Codex subdirectory exists but lacks `SKILL.md`
+- **THEN** Kitrun stops before launch and identifies the incomplete variant path.
+
+### Requirement: Native hook selection
+
+Kitrun SHALL accept native hook profiles through `-H` or `--hooks`, including repeated flags and comma-separated names. Explicit selections replace default hook profiles. Kitrun SHALL load `profilesDir/hooks/<profile>/<harness>/` and preserve registrations in profile order. The harness controls execution order.
+
+#### Scenario: Multiple registrations
+
+- **WHEN** two selected profiles register hooks for the same native event
+- **THEN** Kitrun emits both registrations in selection order. Hooks unique to the default profile are absent.
+
+#### Scenario: Unsupported hook
+
+- **WHEN** a selected hook profile lacks a directory for the requested harness
+- **THEN** Kitrun exits nonzero before launch and names the hook profile and harness.
+
+### Requirement: Standing and optional instructions
+
+Kitrun SHALL include standing instructions on every launch. `-i` and `--instructions` SHALL add named Markdown profiles from `profilesDir/instructions/<name>.md`. Kitrun SHALL accept repeated flags and comma-separated names.
+
+#### Scenario: Conventional Commit
+
+- **WHEN** standing instructions require scoped Conventional Commits and the user supplies no instruction flags
+- **THEN** Codex receives the standing instructions and follows the convention in the acceptance session.
+
+#### Scenario: Additional instruction profiles
+
+- **WHEN** the user selects several instruction profiles
+- **THEN** the harness receives the standing instructions and each selected profile.
