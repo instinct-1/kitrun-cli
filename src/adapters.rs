@@ -9,7 +9,8 @@ mod grok;
 mod kimi;
 mod opencode;
 mod personal;
-use personal::{copy_skill, hooks, private_file};
+use personal::private_file;
+pub(crate) use personal::{copy_skill, hooks};
 
 pub fn prepare(
     command: &mut Command,

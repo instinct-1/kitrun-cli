@@ -243,6 +243,39 @@ fn claude_summary(path: &Path) -> Result<Option<(PathBuf, String, u64)>> {
     Ok(cwd.map(|cwd| (cwd, custom_title.unwrap_or(title), updated)))
 }
 
+fn kimi_summary(id: &str) -> Result<Option<(PathBuf, String, u64)>> {
+    if !id.starts_with("session_")
+        || !id
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
+    {
+        return Ok(None);
+    }
+    let root = crate::config::kimi_home()?.join("sessions");
+    if !root.is_dir() {
+        return Ok(None);
+    }
+    for workspace in fs::read_dir(root)? {
+        let workspace = workspace?;
+        let path = workspace.path().join(id).join("state.json");
+        if !path.is_file() {
+            continue;
+        }
+        let data: Value = serde_json::from_reader(File::open(path)?)?;
+        if data["id"] == id
+            && data["archived"] != true
+            && let Some(cwd) = data["cwd"].as_str()
+        {
+            return Ok(Some((
+                cwd.into(),
+                data["title"].as_str().unwrap_or("").into(),
+                data["updatedAt"].as_u64().unwrap_or(0) / 1000,
+            )));
+        }
+    }
+    Ok(None)
+}
+
 fn native(harness: &str, id: &str) -> Result<Option<(PathBuf, String, u64)>> {
     let home = home()?;
     let rows = match harness {
@@ -272,29 +305,7 @@ fn native(harness: &str, id: &str) -> Result<Option<(PathBuf, String, u64)>> {
                 ),
             )?
         }
-        "kimi" => {
-            let output = Command::new("kimi")
-                .args(["session", "list", "--all", "--json"])
-                .output()
-                .context("Cannot inspect Kimi sessions")?;
-            if !output.status.success() {
-                bail!(
-                    "Kimi session list failed: {}",
-                    String::from_utf8_lossy(&output.stderr).trim()
-                );
-            }
-            let items: Vec<Value> = serde_json::from_slice(&output.stdout)?;
-            return Ok(items
-                .into_iter()
-                .find(|v| v["id"].as_str() == Some(id))
-                .and_then(|v| {
-                    Some((
-                        PathBuf::from(v["workDir"].as_str()?),
-                        v["metadata"]["title"].as_str().unwrap_or("").to_string(),
-                        v["updatedAt"].as_u64().unwrap_or(0) / 1000,
-                    ))
-                }));
-        }
+        "kimi" => return kimi_summary(id),
         "claude" => {
             if Uuid::parse_str(id).is_err() {
                 return Ok(None);

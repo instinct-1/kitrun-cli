@@ -245,7 +245,28 @@ fn run() -> Result<i32> {
     }
     let resume = record.as_ref().map(|r| r.id.as_str());
     if harness == "codex" {
-        codex::prepare(&mut command, &plan, &run, resume)?;
+        codex::prepare(&mut command, &plan, &run)?;
+        if let Some(id) = resume {
+            if native_args
+                .peek()
+                .is_some_and(|arg| arg.as_os_str() == "exec")
+            {
+                command.arg(native_args.next().unwrap());
+            }
+            command.args(["resume", id]);
+            let native_model = native_args
+                .clone()
+                .take_while(|arg| arg.as_os_str() != "--")
+                .any(|arg| {
+                    let text = arg.to_string_lossy();
+                    text == "--model"
+                        || text.starts_with("--model=")
+                        || (text.starts_with("-m") && !text.starts_with("--"))
+                });
+            if !native_model && let Some(model) = &plan.model_id {
+                command.args(["--model", model]);
+            }
+        }
     } else {
         adapters::prepare(
             &mut command,

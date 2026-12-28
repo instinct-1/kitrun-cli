@@ -1,6 +1,5 @@
 use crate::model::Plan;
 use anyhow::{Context, Result, bail};
-use serde_json::{Map, Value};
 use std::{
     collections::HashSet,
     env, fs,
@@ -54,7 +53,7 @@ fn set_skills(
         if skill.origin == "repository" {
             keep.insert(fs::canonicalize(skill.path.join("SKILL.md"))?);
         } else {
-            symlink(&skill.path, dir.join(&skill.name))?;
+            crate::adapters::copy_skill(skill, &dir)?;
         }
     }
     // Native discovery still scans ~/.agents and the repository under a private CODEX_HOME.
@@ -105,28 +104,7 @@ fn hooks(plan: &Plan, native: &Path, run: &Path) -> Result<()> {
     if !plan.manage_hooks {
         return link_existing(&native.join("hooks.json"), &dest);
     }
-    let mut events = Map::new();
-    for source in &plan.hooks {
-        let file = source.path.join("hooks.json");
-        let data: Value = serde_json::from_slice(
-            &fs::read(&file).with_context(|| format!("Reading hook profile {}", file.display()))?,
-        )?;
-        let groups = data
-            .get("hooks")
-            .and_then(Value::as_object)
-            .with_context(|| format!("Expected hooks object in {}", file.display()))?;
-        for (name, additions) in groups {
-            let additions = additions
-                .as_array()
-                .context("Native hook groups must be an array")?;
-            events
-                .entry(name)
-                .or_insert_with(|| Value::Array(Vec::new()))
-                .as_array_mut()
-                .unwrap()
-                .extend(additions.iter().cloned());
-        }
-    }
+    let events = crate::adapters::hooks(plan)?;
     fs::write(
         dest,
         serde_json::to_vec_pretty(&serde_json::json!({"hooks":events}))?,
@@ -134,7 +112,7 @@ fn hooks(plan: &Plan, native: &Path, run: &Path) -> Result<()> {
     Ok(())
 }
 
-pub fn prepare(cmd: &mut Command, plan: &Plan, run: &Path, resume: Option<&str>) -> Result<()> {
+pub fn prepare(cmd: &mut Command, plan: &Plan, run: &Path) -> Result<()> {
     let home = PathBuf::from(env::var_os("HOME").context("HOME is unset")?);
     let native = env::var_os("CODEX_HOME")
         .map(PathBuf::from)
@@ -217,8 +195,5 @@ pub fn prepare(cmd: &mut Command, plan: &Plan, run: &Path, resume: Option<&str>)
             env::var_os("CODEX_SQLITE_HOME").unwrap_or(native.into_os_string()),
         )
         .arg("--no-daemon");
-    if let Some(id) = resume {
-        cmd.args(["resume", id]);
-    }
     Ok(())
 }

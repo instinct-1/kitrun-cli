@@ -8,7 +8,7 @@ use std::{
     path::Path,
 };
 
-pub(super) fn hooks(plan: &Plan) -> Result<Map<String, Value>> {
+pub(crate) fn hooks(plan: &Plan) -> Result<Map<String, Value>> {
     let mut combined: Map<String, Value> = Map::new();
     for profile in &plan.hooks {
         let path = profile.path.join("hooks.json");
@@ -33,7 +33,7 @@ pub(super) fn hooks(plan: &Plan) -> Result<Map<String, Value>> {
     Ok(combined)
 }
 
-pub(super) fn copy_skill(source: &Source, root: &Path) -> Result<()> {
+pub(crate) fn copy_skill(source: &Source, root: &Path) -> Result<()> {
     fs::create_dir_all(root)?;
     let path = root.join(&source.name);
     fs::create_dir(&path)?;
@@ -41,7 +41,12 @@ pub(super) fn copy_skill(source: &Source, root: &Path) -> Result<()> {
     // references, including native skill paths that are themselves symlinks.
     for entry in fs::read_dir(&source.path)? {
         let entry = entry?;
-        symlink(entry.path(), path.join(entry.file_name()))?;
+        let dest = path.join(entry.file_name());
+        if entry.file_name() == "SKILL.md" {
+            fs::copy(entry.path(), dest)?;
+        } else {
+            symlink(entry.path(), dest)?;
+        }
     }
     Ok(())
 }
