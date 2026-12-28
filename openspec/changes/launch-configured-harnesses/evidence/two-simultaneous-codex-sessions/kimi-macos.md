@@ -1,0 +1,26 @@
+macOS 27.3 arm64, Kimi Code 2.11.0, Kitrun debug candidate with production source at `afe3b2f`. Native CLI prompt mode, disposable home and repository, synthetic credentials, loopback provider.
+
+**Pass.** Two separate native conversations opened in one repository. The loopback provider held A's first response until B reached the provider and released B after A's launch exited. B completed its turn and a subsequent resume returned `MAC_REPLY_MAC_SURVIVOR`. A's native hook wrote only `alpha`. B's hook wrote only `beta` in both launches. Persistent fixture configuration checksums matched before and after.
+
+```json
+[
+  {
+    "marker": "MAC_CONC_A",
+    "alpha": true,
+    "beta": false,
+    "model": "exact-id"
+  },
+  {
+    "marker": "MAC_CONC_B",
+    "alpha": false,
+    "beta": true,
+    "model": "exact-id"
+  },
+  {
+    "marker": "MAC_SURVIVOR",
+    "alpha": false,
+    "beta": true,
+    "model": "exact-id"
+  }
+]
+```

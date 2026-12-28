@@ -1,0 +1,14 @@
+macOS 27.3 arm64, Kimi Code 2.11.0, Kitrun debug candidate with production source at `afe3b2f`. Native CLI prompt mode, disposable home and repository, synthetic credentials, loopback provider.
+
+**Pass.** The first turn completed with `MAC_REPLY_MAC_FIRST`. After the provider received `MAC_BLOCK`, the verifier sent SIGKILL to the launch process group while the response was held. The Kitrun picker listed the original native ID and accepted entry 1. The next turn returned `MAC_REPLY_MAC_AFTER`. The resumed request included the beta description and the beta hook fired. The request also retained the historical alpha description.
+
+```json
+{
+  "marker": "MAC_AFTER",
+  "alpha": true,
+  "beta": true,
+  "prior": true,
+  "first": true,
+  "model": "exact-id"
+}
+```
