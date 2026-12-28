@@ -52,7 +52,7 @@ struct HelperConfig {
     args: Vec<String>,
 }
 
-fn home() -> Result<PathBuf> {
+pub(crate) fn home() -> Result<PathBuf> {
     env::var_os("HOME")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
@@ -254,34 +254,76 @@ fn names(items: &[String]) -> Vec<String> {
         .map(str::to_owned)
         .collect()
 }
+pub(crate) fn env_path(name: &str) -> Option<PathBuf> {
+    env::var_os(name)
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+}
+
+pub(crate) fn claude_home() -> Result<PathBuf> {
+    Ok(env_path("CLAUDE_CONFIG_DIR").unwrap_or(home()?.join(".claude")))
+}
+
+pub(crate) fn kimi_home() -> Result<PathBuf> {
+    Ok(env_path("KIMI_CODE_HOME").unwrap_or(home()?.join(".kimi-code")))
+}
+
+pub(crate) fn grok_home() -> Result<PathBuf> {
+    Ok(env_path("GROK_HOME").unwrap_or(home()?.join(".grok")))
+}
+
+fn opencode_config_dir() -> Result<PathBuf> {
+    Ok(env_path("OPENCODE_CONFIG_DIR").unwrap_or(
+        env_path("XDG_CONFIG_HOME")
+            .unwrap_or(home()?.join(".config"))
+            .join("opencode"),
+    ))
+}
+
 fn native_base(harness: &str) -> Result<Option<PathBuf>> {
     let h = home()?;
-    let p = match harness {
-        "codex" => env::var_os("CODEX_HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| h.join(".codex"))
-            .join("config.toml"),
-        "claude" => h.join(".claude/settings.json"),
-        "kimi" => h.join(".kimi/config.toml"),
-        "grok" => h.join(".grok/settings.json"),
-        "opencode" => h.join(".config/opencode/opencode.json"),
+    let candidates = match harness {
+        "codex" => vec![
+            env_path("CODEX_HOME")
+                .unwrap_or(h.join(".codex"))
+                .join("config.toml"),
+        ],
+        "claude" => vec![claude_home()?.join("settings.json")],
+        "kimi" => vec![kimi_home()?.join("config.toml")],
+        "grok" => vec![grok_home()?.join("config.toml")],
+        "opencode" => {
+            let root = opencode_config_dir()?;
+            env_path("OPENCODE_CONFIG")
+                .into_iter()
+                .chain([root.join("opencode.jsonc"), root.join("opencode.json")])
+                .collect()
+        }
         _ => return Ok(None),
     };
-    Ok(p.exists().then_some(p))
+    Ok(candidates.into_iter().find(|p| p.is_file()))
 }
+
 fn native_skill_roots(harness: &str) -> Result<Vec<PathBuf>> {
     let h = home()?;
     Ok(match harness {
         "codex" => vec![
-            env::var_os("CODEX_HOME")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| h.join(".codex"))
+            env_path("CODEX_HOME")
+                .unwrap_or(h.join(".codex"))
                 .join("skills"),
+            h.join(".agents/skills"),
         ],
-        "claude" => vec![h.join(".claude/skills")],
-        "kimi" => vec![h.join(".kimi/skills")],
-        "grok" => vec![h.join(".grok/skills"), h.join(".claude/skills")],
-        "opencode" => vec![h.join(".config/opencode/skills"), h.join(".claude/skills")],
+        "claude" => vec![claude_home()?.join("skills"), h.join(".agents/skills")],
+        "kimi" => vec![kimi_home()?.join("skills"), h.join(".agents/skills")],
+        "grok" => vec![
+            grok_home()?.join("skills"),
+            h.join(".claude/skills"),
+            h.join(".agents/skills"),
+        ],
+        "opencode" => vec![
+            opencode_config_dir()?.join("skills"),
+            h.join(".claude/skills"),
+            h.join(".agents/skills"),
+        ],
         _ => vec![],
     })
 }
@@ -422,6 +464,7 @@ pub fn resolve(harness: &str, cwd: &Path, selection: &Selection) -> Result<Plan>
     let chosen_hooks = selection.hooks.clone().or_else(|| hc.hooks.clone());
     let manage_hooks = chosen_hooks.is_some();
     let mut selected = BTreeMap::new();
+    let native_roots = native_skill_roots(harness)?;
     if let Some(ref choices) = chosen_skills {
         let mut expanded = Vec::new();
         for selector in names(choices) {
@@ -436,9 +479,7 @@ pub fn resolve(harness: &str, cwd: &Path, selection: &Selection) -> Result<Plan>
             let profile = profiles_dir.join("skills").join(format!("{name}.jsonc"));
             let built_profile = name == "kitrun-admin";
             let personal = skills_dir.join(name).is_dir()
-                || native_skill_roots(harness)?
-                    .iter()
-                    .any(|r| r.join(name).is_dir())
+                || native_roots.iter().any(|r| r.join(name).is_dir())
                 || name.starts_with("kitrun-install-");
             if kind.is_empty() && personal && (profile.is_file() || built_profile) {
                 bail!("ambiguous {name}: use skill:{name} or profile:{name}");
@@ -474,8 +515,8 @@ pub fn resolve(harness: &str, cwd: &Path, selection: &Selection) -> Result<Plan>
                     if variant.exists() { variant } else { root },
                     "configured",
                 )?;
-            } else if let Some(p) = native_skill_roots(harness)?
-                .into_iter()
+            } else if let Some(p) = native_roots
+                .iter()
                 .map(|r| r.join(&name))
                 .find(|p| p.is_dir())
             {
@@ -504,7 +545,7 @@ pub fn resolve(harness: &str, cwd: &Path, selection: &Selection) -> Result<Plan>
             }
         }
     } else {
-        for root in native_skill_roots(harness)? {
+        for root in native_roots {
             for (name, path) in list_skills(&root)? {
                 selected.entry(name.clone()).or_insert(Source {
                     name,
@@ -528,7 +569,7 @@ pub fn resolve(harness: &str, cwd: &Path, selection: &Selection) -> Result<Plan>
         let dirs: &[&str] = match harness {
             "codex" => &[".agents/skills", ".codex/skills"],
             "claude" => &[".claude/skills", ".agents/skills"],
-            "kimi" => &[".agents/skills", ".kimi/skills"],
+            "kimi" => &[".agents/skills", ".kimi-code/skills"],
             "grok" => &[".agents/skills", ".claude/skills", ".grok/skills"],
             _ => &[".agents/skills", ".opencode/skills", ".claude/skills"],
         };
