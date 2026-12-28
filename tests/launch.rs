@@ -319,3 +319,65 @@ fn configured_paths_are_independent_of_worktree_and_missing_variables_fail_early
     }
     assert!(!f.dir.join("last-run").exists());
 }
+
+#[test]
+fn resume_resolves_current_profile_and_preserves_other_saved_selections() {
+    let f = Fixture::new();
+    f.ok(&["init"]);
+    let repo = f.dir.join("repo");
+    let native = f.dir.join(".codex");
+    fs::create_dir_all(&native).unwrap();
+    fs::write(native.join("rollout.jsonl"), "fixture").unwrap();
+    let id = "00000000-0000-4000-9000-000000000099";
+    let sql = format!(
+        "create table threads(id, cwd, title, updated_at, rollout_path, archived, model_provider); insert into threads values('{id}', '{}', 'fixture', 1, '{}', 0, 'fixture');",
+        repo.display(),
+        native.join("rollout.jsonl").display()
+    );
+    assert!(
+        Command::new("sqlite3")
+            .arg(native.join("state_5.sqlite"))
+            .arg(sql)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let profiles = f.dir.join(".config/kitrun/profiles/hooks");
+    for (name, cmd) in [("alpha", "first"), ("beta", "replacement")] {
+        let p = profiles.join(name).join("codex");
+        fs::create_dir_all(&p).unwrap();
+        fs::write(
+            p.join("hooks.json"),
+            json!({"hooks":{"Stop":[{"hooks":[{"type":"command","command":cmd}]}]}}).to_string(),
+        )
+        .unwrap();
+    }
+    f.skill(".config/kitrun/skills", "saved");
+    f.skill(".config/kitrun/skills", "different");
+    f.script(
+        "codex",
+        "#!/bin/sh\nprintf '%s' \"$CODEX_HOME\" > \"$HOME/last-run\"\n",
+    );
+    f.ok(&["codex", "--resume", id, "-H", "alpha", "-s", "saved"]);
+    f.settings(json!({"skillsDir":"skills","profilesDir":"profiles","harnesses":{"codex":{"hooks":["beta"],"skills":["different"]}}}));
+    fs::write(
+        profiles.join("alpha/codex/hooks.json"),
+        r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"edited"}]}]}}"#,
+    )
+    .unwrap();
+    f.ok(&["codex", "--resume", id]);
+    let run = PathBuf::from(fs::read_to_string(f.dir.join("last-run")).unwrap());
+    assert!(
+        fs::read_to_string(run.join("hooks.json"))
+            .unwrap()
+            .contains("edited")
+    );
+    assert!(run.join("skills/saved/SKILL.md").is_file());
+    assert!(!run.join("skills/different").exists());
+    fs::remove_dir_all(profiles.join("alpha")).unwrap();
+    assert!(!f.run(&["codex", "--resume", id]).status.success());
+    let v: Value =
+        serde_json::from_str(&f.ok(&["codex", "--resume", id, "-H", "beta", "--dry-run"])).unwrap();
+    assert_eq!(v["hooks"][0]["name"], "beta");
+    assert_eq!(v["skills"][0]["name"], "saved");
+}

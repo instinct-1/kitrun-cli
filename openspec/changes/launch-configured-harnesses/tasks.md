@@ -16,7 +16,7 @@
 - [ ] 2.3 Verify skill visibility, repository exclusion, a native notification, and a scoped Conventional Commit inside Codex.
 - [x] 2.4 Exercise two concurrent Codex sessions. Compare their hooks, skill listings, and persistent settings before and after exit.
 
-- [ ] 2.5 Implement managed thread lookup and adoption. Verify worktree filtering, saved selections, current profile resolution, and target overrides.
+- [x] 2.5 Implement managed thread lookup and adoption. Verify worktree filtering, saved selections, current profile resolution, and target overrides.
 - [x] 2.6 Preserve completed turns across interruption. Kill Codex during a pending turn and resume through the Kitrun picker.
 
 ## 3. Guided installation
@@ -27,7 +27,7 @@
 
 ## 4. Platform and harness coverage
 
-- [ ] 4.1 Implement Claude launch and resume. Verify setting sources, native hook execution, managed policy, and changed instructions on the same thread.
+- [x] 4.1 Implement Claude launch and resume. Verify setting sources, native hook execution, managed policy, and changed instructions on the same thread.
 - [x] 4.2 Implement Kimi launch and resume. Verify explicit skill roots, repository precedence, native hooks, and model alias resolution.
 - [x] 4.3 Implement Grok launch and resume. Verify native and Claude-compatible discovery, hook counts, and exact session IDs.
 - [x] 4.4 Implement OpenCode launch and resume. Verify private-server isolation and rejection of a missing session ID without session creation.

@@ -1,0 +1,9 @@
+{"url":"/v1/chat/completions","model":"exact-id","credential":true,"markers":["LINUX_OPENCODE_ORDINARY_BEFORE"],"selected":false,"alternate":false,"repo":false,"priorReply":false}
+{"url":"/v1/chat/completions","model":"exact-id","credential":true,"markers":["LINUX_OPENCODE_ORDINARY_BEFORE"],"selected":false,"alternate":false,"repo":true,"priorReply":false}
+{"url":"/oc-a/v1/chat/completions","model":"exact-id-a","credential":true,"markers":["LINUX_STANDING_INSTRUCTION","LINUX_OC_OVERLAP_A"],"selected":true,"alternate":false,"repo":true,"priorReply":false}
+{"url":"/oc-a/v1/chat/completions","model":"exact-id-a","credential":true,"markers":["LINUX_OC_OVERLAP_A"],"selected":false,"alternate":false,"repo":false,"priorReply":false}
+{"url":"/oc-b/v1/chat/completions","model":"exact-id-b","credential":true,"markers":["LINUX_STANDING_INSTRUCTION","LINUX_OC_OVERLAP_B"],"selected":false,"alternate":true,"repo":true,"priorReply":false}
+{"url":"/oc-b/v1/chat/completions","model":"exact-id-b","credential":true,"markers":["LINUX_OC_OVERLAP_B"],"selected":false,"alternate":false,"repo":false,"priorReply":false}
+{"url":"/oc-b/v1/chat/completions","model":"exact-id-b","credential":true,"markers":["LINUX_STANDING_INSTRUCTION","LINUX_OC_OVERLAP_B","LINUX_OC_SURVIVOR_B"],"selected":false,"alternate":true,"repo":true,"priorReply":true}
+{"url":"/v1/chat/completions","model":"exact-id","credential":true,"markers":["LINUX_OPENCODE_ORDINARY_AFTER"],"selected":false,"alternate":false,"repo":false,"priorReply":false}
+{"url":"/v1/chat/completions","model":"exact-id","credential":true,"markers":["LINUX_OPENCODE_ORDINARY_AFTER"],"selected":false,"alternate":false,"repo":true,"priorReply":false}
