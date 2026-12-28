@@ -136,6 +136,28 @@ fn sqlite(path: &Path, query: &str) -> Result<Vec<Value>> {
 fn sql(s: &str) -> String {
     format!("'{}'", s.replace('\'', "''"))
 }
+
+fn codex_db() -> Result<PathBuf> {
+    Ok(env_path("CODEX_SQLITE_HOME")
+        .or_else(|| env_path("CODEX_HOME"))
+        .unwrap_or(home()?.join(".codex"))
+        .join("state_5.sqlite"))
+}
+
+pub fn check_codex_provider(id: &str, target: &str, provider: &str) -> Result<()> {
+    let rows = sqlite(
+        &codex_db()?,
+        &format!("select model_provider from threads where id={}", sql(id)),
+    )?;
+    if let Some(saved) = rows.first().and_then(|v| v["model_provider"].as_str())
+        && saved != provider
+    {
+        bail!(
+            "Codex cannot resume thread {id} on target {target}: its native provider is {saved}, but the selected target uses {provider}. Start a new session for this provider."
+        );
+    }
+    Ok(())
+}
 fn find_jsonl(root: &Path, id: &str) -> Result<Option<PathBuf>> {
     if !root.is_dir() {
         return Ok(None);
@@ -279,18 +301,13 @@ fn kimi_summary(id: &str) -> Result<Option<(PathBuf, String, u64)>> {
 fn native(harness: &str, id: &str) -> Result<Option<(PathBuf, String, u64)>> {
     let home = home()?;
     let rows = match harness {
-        "codex" => {
-            let root = env_path("CODEX_SQLITE_HOME")
-                .or_else(|| env_path("CODEX_HOME"))
-                .unwrap_or(home.join(".codex"));
-            sqlite(
-                &root.join("state_5.sqlite"),
-                &format!(
-                    "select cwd, title, updated_at as updated, rollout_path from threads where id={} and archived=0 and rollout_path != ''",
-                    sql(id)
-                ),
-            )?
-        }
+        "codex" => sqlite(
+            &codex_db()?,
+            &format!(
+                "select cwd, title, updated_at as updated, rollout_path from threads where id={} and archived=0 and rollout_path != ''",
+                sql(id)
+            ),
+        )?,
         "grok" => return grok_summary(&grok_home()?.join("sessions"), id),
         "opencode" => {
             let root = env_path("XDG_DATA_HOME")

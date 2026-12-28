@@ -203,3 +203,70 @@ fn preview_identifies_native_model_and_missing_mappings_stop_before_helpers() {
     assert!(!f.dir.join("last-run").exists());
     assert!(!f.dir.join("helper-called").exists());
 }
+
+#[test]
+fn repeatable_selections_preserve_registration_order_and_deduplicate_skills() {
+    let f = Fixture::new();
+    f.ok(&["init"]);
+    let profiles = f.dir.join(".config/kitrun/profiles");
+    for name in ["impeccable", "contrast", "grid"] {
+        f.skill(".config/kitrun/skills", name);
+    }
+    fs::write(profiles.join("skills/ui.jsonc"), r#"["impeccable","grid"]"#).unwrap();
+    fs::write(
+        profiles.join("skills/accessibility.jsonc"),
+        r#"["contrast","impeccable"]"#,
+    )
+    .unwrap();
+    for name in ["orca", "buzzer"] {
+        let dir = profiles.join("hooks").join(name).join("codex");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("hooks.json"),
+            json!({"hooks":{"Stop":[{"hooks":[{"type":"command","command":name}]}]}}).to_string(),
+        )
+        .unwrap();
+    }
+    for name in ["base", "review", "terse", "accessibility"] {
+        fs::write(profiles.join(format!("instructions/{name}.md")), name).unwrap();
+    }
+    f.settings(
+        json!({"skillsDir":"skills","profilesDir":"profiles","standingInstructions":["base"]}),
+    );
+    let args = [
+        "codex",
+        "-s",
+        "profile:ui,profile:accessibility",
+        "--skills",
+        "skill:impeccable",
+        "-H",
+        "orca",
+        "--hooks",
+        "buzzer",
+        "-i",
+        "review,terse",
+        "--instructions",
+        "accessibility",
+    ];
+    let preview: Value =
+        serde_json::from_str(&f.ok(&[&args[..], &["--dry-run"]].concat())).unwrap();
+    assert_eq!(preview["skills"].as_array().unwrap().len(), 3);
+    assert_eq!(preview["instructions"][0]["origin"], "standing");
+    f.script(
+        "codex",
+        "#!/bin/sh\nprintf '%s' \"$CODEX_HOME\" > \"$HOME/last-run\"\n",
+    );
+    f.ok(&args);
+    let dir = PathBuf::from(fs::read_to_string(f.dir.join("last-run")).unwrap());
+    let hooks: Value = serde_json::from_slice(&fs::read(dir.join("hooks.json")).unwrap()).unwrap();
+    assert_eq!(hooks["hooks"]["Stop"][0]["hooks"][0]["command"], "orca");
+    assert_eq!(hooks["hooks"]["Stop"][1]["hooks"][0]["command"], "buzzer");
+    assert_eq!(
+        fs::read_to_string(dir.join("AGENTS.md")).unwrap().trim(),
+        "base\n\nreview\n\nterse\n\naccessibility"
+    );
+    fs::create_dir(f.dir.join(".config/kitrun/skills/impeccable/codex")).unwrap();
+    let failed = f.run(&["codex", "-s", "impeccable", "--dry-run"]);
+    assert!(!failed.status.success());
+    assert!(String::from_utf8_lossy(&failed.stderr).contains("impeccable/codex"));
+}

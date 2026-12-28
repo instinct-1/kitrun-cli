@@ -112,6 +112,55 @@ fn hooks(plan: &Plan, native: &Path, run: &Path) -> Result<()> {
     Ok(())
 }
 
+pub fn inherited_files(plan: &Plan) -> Result<serde_json::Value> {
+    let dir =
+        crate::config::env_path("CODEX_HOME").unwrap_or(crate::config::home()?.join(".codex"));
+    let root = crate::history::worktree(&plan.cwd)?;
+    let mut directories = plan
+        .cwd
+        .ancestors()
+        .take_while(|p| p.starts_with(&root))
+        .collect::<Vec<_>>();
+    directories.reverse();
+    let instructions: Vec<_> = std::iter::once(dir.as_path())
+        .chain(directories)
+        .filter_map(|p| {
+            ["AGENTS.override.md", "AGENTS.md"]
+                .into_iter()
+                .map(|file| p.join(file))
+                .find(|file| file.is_file())
+        })
+        .collect();
+    let hooks = dir.join("hooks.json");
+    Ok(
+        serde_json::json!({"instructions": instructions, "personalHooks": (!plan.manage_hooks && hooks.is_file()).then_some(hooks)}),
+    )
+}
+
+// Codex keys a native hook approval by its absolute path and validates the
+// saved hash against the hook definition. An inherited symlink has a new path.
+fn inherit_hook_state(doc: &mut DocumentMut, native: &Path, run: &Path) {
+    let Some(state) = doc
+        .get_mut("hooks")
+        .and_then(|item| item.get_mut("state"))
+        .and_then(Item::as_table_like_mut)
+    else {
+        return;
+    };
+    let source = format!("{}:", native.join("hooks.json").display());
+    let destination = run.join("hooks.json");
+    let aliases: Vec<_> = state
+        .iter()
+        .filter_map(|(key, item)| {
+            key.strip_prefix(&source)
+                .map(|suffix| (format!("{}:{suffix}", destination.display()), item.clone()))
+        })
+        .collect();
+    for (key, item) in aliases {
+        state.insert(&key, item);
+    }
+}
+
 pub fn prepare(cmd: &mut Command, plan: &Plan, run: &Path) -> Result<()> {
     let home = PathBuf::from(env::var_os("HOME").context("HOME is unset")?);
     let native = env::var_os("CODEX_HOME")
@@ -188,6 +237,9 @@ pub fn prepare(cmd: &mut Command, plan: &Plan, run: &Path) -> Result<()> {
     }
     set_skills(&mut doc, plan, run, &native, &home)?;
     hooks(plan, &native, run)?;
+    if !plan.manage_hooks && native.join("hooks.json").is_file() {
+        inherit_hook_state(&mut doc, &native, run);
+    }
     fs::write(run.join("config.toml"), doc.to_string())?;
     cmd.env("CODEX_HOME", run)
         .env(

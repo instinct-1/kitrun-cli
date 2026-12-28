@@ -175,6 +175,12 @@ fn run() -> Result<i32> {
         selection.model = Some(name.clone());
     }
     let plan = config::resolve(harness, cwd, &selection)?;
+    if harness == "codex"
+        && let (Some(record), Some(target), Some(provider)) =
+            (&record, &plan.target, &plan.provider)
+    {
+        history::check_codex_provider(&record.id, target, provider)?;
+    }
     if opts.get_flag("dry-run") {
         let mut preview = serde_json::to_value(&plan)?;
         let saved = record.as_ref().map(|r| &r.selection);
@@ -195,6 +201,9 @@ fn run() -> Result<i32> {
             "target": source("target", saved.is_some_and(|s| s.target.is_some()), plan.target.is_some()),
             "model": source("model", saved.is_some_and(|s| s.model.is_some()), plan.model_id.is_some()),
         });
+        if harness == "codex" {
+            preview["inheritedFiles"] = codex::inherited_files(&plan)?;
+        }
         if harness == "codex"
             && plan.model_id.is_none()
             && let Some(path) = &plan.base_config
