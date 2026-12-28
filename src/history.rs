@@ -16,6 +16,8 @@ pub struct Record {
     pub harness: String,
     pub id: String,
     pub cwd: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scope: Option<PathBuf>,
     pub selection: Selection,
     #[serde(default)]
     pub managed: bool,
@@ -85,6 +87,9 @@ pub fn save(record: &Record) -> Result<()> {
     result
 }
 pub fn mark_success(mut record: Record, selection: Selection) -> Result<()> {
+    if record.scope.is_none() {
+        record.scope = worktree(&record.cwd).ok();
+    }
     record.selection = selection;
     record.managed = true;
     record.updated = now();
@@ -313,6 +318,7 @@ pub fn lookup(harness: &str, cwd: &Path, id: Option<&str>) -> Result<Record> {
         return Ok(Record {
             harness: harness.into(),
             id: id.into(),
+            scope: worktree(&native_cwd).ok(),
             cwd: native_cwd,
             selection: Selection::default(),
             managed: false,
@@ -352,6 +358,10 @@ pub fn lookup(harness: &str, cwd: &Path, id: Option<&str>) -> Result<Record> {
         .context("Invalid selection")
 }
 
+fn record_scope(record: &Record) -> Option<PathBuf> {
+    record.scope.clone().or_else(|| worktree(&record.cwd).ok())
+}
+
 fn managed_records(
     harness: &str,
     root: &Path,
@@ -368,7 +378,7 @@ fn managed_records(
             let record: Record = serde_json::from_reader(File::open(path)?)?;
             if !record.managed
                 || record.harness != harness
-                || worktree(&record.cwd).ok().as_deref() != Some(root)
+                || record_scope(&record).as_deref() != Some(root)
             {
                 continue;
             }
@@ -392,6 +402,7 @@ pub struct Monitor {
     selection: Selection,
     run: PathBuf,
     cwd: PathBuf,
+    scope: PathBuf,
     saved: bool,
 }
 pub fn begin(harness: &str, cwd: &Path, selection: Selection, run: &Path) -> Result<Monitor> {
@@ -407,6 +418,7 @@ pub fn begin(harness: &str, cwd: &Path, selection: Selection, run: &Path) -> Res
         selection,
         run: run.into(),
         cwd: fs::canonicalize(cwd)?,
+        scope: worktree(cwd)?,
         saved: false,
     })
 }
@@ -488,6 +500,7 @@ impl Monitor {
                     harness: self.harness.clone(),
                     id: id.clone(),
                     cwd: self.cwd.clone(),
+                    scope: Some(self.scope.clone()),
                     selection: self.selection.clone(),
                     managed: true,
                     title,
@@ -599,6 +612,11 @@ mod tests {
                 harness: "grok".into(),
                 id: id.into(),
                 cwd: cwd.clone(),
+                scope: if id == "newer" {
+                    Some(worktree(cwd).unwrap())
+                } else {
+                    None
+                },
                 selection: Selection::default(),
                 managed,
                 title: String::new(),
@@ -610,7 +628,9 @@ mod tests {
             )
             .unwrap();
         }
-        let records = managed_records("grok", &worktree(&sub).unwrap(), &history, |id| {
+        let root = worktree(&sub).unwrap();
+        fs::remove_dir(&sub).unwrap();
+        let records = managed_records("grok", &root, &history, |id| {
             let updated = match id {
                 "older" => 1,
                 "newer" => 2,
@@ -624,7 +644,7 @@ mod tests {
             records.into_iter().map(|r| r.id).collect::<Vec<_>>(),
             ["newer", "older"]
         );
-        assert_ne!(worktree(&sub).unwrap(), worktree(&other).unwrap());
+        assert_ne!(root, worktree(&other).unwrap());
         assert_eq!(worktree(&dir).unwrap(), fs::canonicalize(&dir).unwrap());
         fs::remove_dir_all(dir).unwrap();
     }
