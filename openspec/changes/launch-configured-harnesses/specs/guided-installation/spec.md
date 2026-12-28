@@ -15,6 +15,11 @@ Kitrun SHALL supply the `kitrun-admin` skill profile. It contains `kitrun-instal
 - **WHEN** the user selects `profile:kitrun-admin`
 - **THEN** all three installers are available through the harness's native skill invocation mechanism.
 
+#### Scenario: Use admin skills from each harness
+
+- **WHEN** a user selects kitrun-admin in Claude, Kimi, Grok, or OpenCode
+- **THEN** the native skill interface exposes the three guided installers and the installed content works on a fresh launch of that harness.
+
 ### Requirement: Skill installation
 
 The skill installer SHALL accept a GitHub repository, local directory, or description of a new skill. It SHALL install the selected skill under `skillsDir/<name>/` and preserve harness variants. Profile membership requires a separate user selection.

@@ -27,5 +27,9 @@
 
 ## 4. Platform and harness coverage
 
-- [ ] 4.1 Exercise each supported harness on macOS and Linux. Record versions and observations for the native harness matrix.
-- [ ] 4.2 Have an independent verifier run the applicable scenario checks on the candidate build and collect current evidence before archive.
+- [ ] 4.1 Implement Claude launch and resume. Verify setting sources, native hook execution, managed policy, and changed instructions on the same thread.
+- [ ] 4.2 Implement Kimi launch and resume. Verify explicit skill roots, repository precedence, native hooks, and model alias resolution.
+- [ ] 4.3 Implement Grok launch and resume. Verify native and Claude-compatible discovery, hook counts, and exact session IDs.
+- [ ] 4.4 Implement OpenCode launch and resume. Verify private-server isolation and rejection of a missing session ID without session creation.
+- [ ] 4.5 Exercise onboarding, admin skills, two concurrent launches, and interrupted resume for each harness on macOS and Linux. Record separate evidence per harness and platform.
+- [ ] 4.6 Have an independent verifier run the applicable scenario checks on the candidate build and collect current evidence before archive.

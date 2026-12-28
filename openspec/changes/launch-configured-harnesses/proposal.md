@@ -8,7 +8,7 @@ Users launch coding harnesses with native settings or custom shell aliases. A us
 
 - Introduce Kitrun, a Rust CLI for macOS and Linux. Support Codex, Claude, Kimi, Grok, and OpenCode.
 - Inherit native settings at onboarding. Let users adopt one category at a time.
-- Resume managed Codex conversations by worktree or thread ID and adopt existing native threads.
+- Resume conversations in all five harnesses by worktree or native ID. Adopt an existing conversation into the selected harness's Kitrun history.
 - Keep machine settings separate from reusable profiles. Select skills, hooks, instructions, connection targets, and models per launch.
 - Provide guided installers as on-demand skills. Start live verification with Codex on macOS.
 
@@ -18,7 +18,7 @@ Users launch coding harnesses with native settings or custom shell aliases. A us
 
 - `configuration` owns explicit onboarding, paths, and harness defaults.
 - `session-content` owns skill resolution, repository precedence, native hooks, and instructions.
-- `harness-launch` owns target and model resolution, credentials, previews, native arguments, isolation, and Codex conversation history.
+- `harness-launch` owns target and model resolution, credentials, previews, native arguments, isolation, and per-harness conversation history.
 - `guided-installation` owns the three installer skills and the files they create.
 
 ## Impact

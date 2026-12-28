@@ -1,6 +1,8 @@
 # Verification
 
-Run the first live checks in Codex on macOS. Use a disposable home and repository with fixture settings, a personal skills root, and the repository OpenSpec skills. For the platform matrix, repeat on Linux with a platform-appropriate hook.
+Run the first live checks in Codex on macOS. Use a disposable home and repository with fixture settings, a personal skills root, and the repository OpenSpec skills. Run the adapter checks on macOS and Linux. Use a native marker hook on each platform.
+
+For each of Claude, Kimi, Grok, and OpenCode, repeat the following shared scenarios with its executable, native ID, and configuration in place of the Codex example: First launch on a configured machine, Two simultaneous sessions, Worktree and directory lookup, Adopt a native conversation, Refresh or replace a saved profile, Switch targets on resume, and Resume after forced interruption. Keep a separate receipt per harness and platform under each scenario evidence directory. In the worktree check, start two different harnesses in the same worktree and verify that each picker lists only its own managed sessions.
 
 An independent verifier records the tested build, harness version, platform, observed outcome, and pass or fail for each scenario. Save sanitized transcripts, file comparisons, or notification captures under the indicated evidence directory. These checks require a Kitrun candidate build. The native Codex experiments in design.md establish adapter feasibility only.
 
@@ -114,6 +116,14 @@ An independent verifier records the tested build, harness version, platform, obs
 - **Evidence:** evidence/unsupported-hook/
 - **Scope:** session-content
 
+### Scenario: Grok overlapping discovery sources
+
+- **Surface:** cli
+- **Drive:** Place distinct harmless markers in native Grok and Claude-compatible personal sources. Start kitrun grok -s tutor -H pulse in the fixture repository. Inspect discovery with grok inspect --json in the same effective environment, then exercise the skill and hook in the TUI.
+- **Pass:** Only the selected personal skill is exposed. One matching event emits exactly one pulse and no unselected personal marker. Direct Grok retains its baseline.
+- **Evidence:** evidence/grok-overlapping-discovery-sources/
+- **Scope:** session-content
+
 ## session-content: Standing and optional instructions
 
 ### Scenario: Conventional Commit
@@ -192,12 +202,20 @@ An independent verifier records the tested build, harness version, platform, obs
 
 ## harness-launch: Concurrent session isolation
 
-### Scenario: Two simultaneous Codex sessions
+### Scenario: Two simultaneous sessions
 
 - **Surface:** cli
 - **Drive:** Snapshot persistent harness settings. Start tutor/notification-A and AWS/notification-B sessions. List skills and trigger hooks in both. Close A, repeat in B, then compare settings.
 - **Pass:** Each session exposes its selected skills and fires only its selected hooks. B still works after A exits. Persistent settings match the snapshot.
 - **Evidence:** evidence/two-simultaneous-codex-sessions/
+- **Scope:** harness-launch
+
+### Scenario: OpenCode provider isolation
+
+- **Surface:** cli
+- **Drive:** Start the ordinary OpenCode service with fixture target A. Launch two Kitrun sessions with different test endpoints, model IDs, skill markers, and native hook profiles. Complete a turn in each, close one, and repeat in the survivor and ordinary service.
+- **Pass:** Endpoint receipts identify the expected model and synthetic credential binding for each turn. Skill and hook markers stay local to each launch. The ordinary service still reaches target A.
+- **Evidence:** evidence/opencode-provider-isolation/
 - **Scope:** harness-launch
 
 ## guided-installation: On-demand installer skills
@@ -208,6 +226,14 @@ An independent verifier records the tested build, harness version, platform, obs
 - **Drive:** Launch `kitrun codex -s profile:kitrun-admin` and inspect the native listing. Invoke the skill installer. Compare with a tutor-only launch in a repo without installers.
 - **Pass:** The admin session exposes three named installers and prompts for input. The tutor-only session exposes none of them.
 - **Evidence:** evidence/activate-administration-skills/
+- **Scope:** guided-installation
+
+### Scenario: Use admin skills from each harness
+
+- **Surface:** cli
+- **Drive:** In each harness select profile:kitrun-admin. Install a fixture skill, a marker hook using that harness's supported event, and a selectable instruction. Launch again with the new skill, hook, and instruction. Compare a bare launch.
+- **Pass:** All three installers ask for input and write to the configured paths. The fresh selected session exercises all three artifacts. Installation alone preserves existing defaults.
+- **Evidence:** evidence/use-admin-skills-from-each-harness/
 - **Scope:** guided-installation
 
 ## guided-installation: Skill installation
@@ -274,6 +300,14 @@ An independent verifier records the tested build, harness version, platform, obs
 - **Evidence:** evidence/alternative-base-configuration/
 - **Scope:** configuration
 
+### Scenario: First launch across four native configurations
+
+- **Surface:** cli
+- **Drive:** For each harness, start a direct interactive turn in a disposable configured account. Record nonsecret account and provider identity, model, permission mode, skill and hook markers, and an instruction marker. Run kitrun init and repeat through Kitrun.
+- **Pass:** Each harness completes a turn with the same identity, model, permission mode, content, and instructions. Its persistent settings match their pre-init snapshot.
+- **Evidence:** evidence/first-launch-across-four-native-configurations/
+- **Scope:** configuration
+
 ## configuration: Configured paths
 
 ### Scenario: Paths independent of the launch directory
@@ -302,6 +336,22 @@ An independent verifier records the tested build, harness version, platform, obs
 - **Evidence:** evidence/narrow-a-native-session/
 - **Scope:** session-content
 
+### Scenario: Claude customization sources
+
+- **Surface:** cli
+- **Drive:** Launch kitrun claude -s tutor -H pulse -i review. Invoke the selected skill, trigger a harmless native hook, and inspect the instruction markers. Repeat with --ignore repo-skills. Compare with a direct launch.
+- **Pass:** Only the chosen personal skill and personal hook are active. Exclusion removes the repository skill. Standing and review instructions remain present. Native sign-in and permission settings match the baseline.
+- **Evidence:** evidence/claude-customization-sources/
+- **Scope:** session-content
+
+### Scenario: Kimi explicit skill directories
+
+- **Surface:** cli
+- **Drive:** Create a selected personal skill, a repository-only skill, and two differently marked copies of a same-named skill. Inspect or invoke each after kitrun kimi -s <profile>. Repeat with --ignore repo-skills.
+- **Pass:** Kimi can use the selected personal and repository-only skills. The repository copy wins the collision. Exclusion removes the repository-only entry and restores the selected personal copy.
+- **Evidence:** evidence/kimi-explicit-skill-directories/
+- **Scope:** session-content
+
 ## harness-launch: Shared targets and harness defaults
 
 ### Scenario: Target defaults per harness
@@ -320,6 +370,14 @@ An independent verifier records the tested build, harness version, platform, obs
 - **Evidence:** evidence/unsupported-target-for-harness/
 - **Scope:** harness-launch
 
+### Scenario: Kimi resolves a native model alias
+
+- **Surface:** cli
+- **Drive:** Configure two fixture targets with distinct Kimi model aliases, exact IDs, and credential bindings. Launch each with the same Kitrun model name. Compare the preview with the requests received at the two fixture endpoints.
+- **Pass:** Each call reaches its configured provider with the expected ID and synthetic identity. A bare Kimi session retains its original default.
+- **Evidence:** evidence/kimi-resolves-a-native-model-alias/
+- **Scope:** harness-launch
+
 ## harness-launch: Credential helper invocation
 
 ### Scenario: Literal arguments and helper failure
@@ -330,7 +388,7 @@ An independent verifier records the tested build, harness version, platform, obs
 - **Evidence:** evidence/literal-arguments-and-helper-failure/
 - **Scope:** harness-launch
 
-## harness-launch: Codex resume picker and adoption
+## harness-launch: Resume picker and adoption
 
 ### Scenario: Worktree and directory lookup
 
@@ -346,6 +404,14 @@ An independent verifier records the tested build, harness version, platform, obs
 - **Drive:** Create a thread in plain Codex. From another worktree run `kitrun codex --resume <thread-id> -s socratic-tutor`. Check the thread context and reopen both pickers.
 - **Pass:** The original thread continues with the tutor selection. Only its original worktree lists it as managed.
 - **Evidence:** evidence/adopt-a-native-conversation/
+- **Scope:** harness-launch
+
+### Scenario: Exact native identity
+
+- **Surface:** cli
+- **Drive:** Create two similarly titled native conversations. Resume the older one by ID. Repeat with an unused well-formed ID and with an ID known only to another harness. Compare the native session lists before and after.
+- **Pass:** The older conversation retains its identity. Both invalid lookups fail without adding a native session or Kitrun entry.
+- **Evidence:** evidence/exact-native-identity/
 - **Scope:** harness-launch
 
 ## harness-launch: Resume selections
@@ -366,7 +432,15 @@ An independent verifier records the tested build, harness version, platform, obs
 - **Evidence:** evidence/switch-targets-on-resume/
 - **Scope:** harness-launch
 
-## harness-launch: Interrupted Codex history
+### Scenario: Claude refreshes instructions on resume
+
+- **Surface:** cli
+- **Drive:** Complete a marked turn in Claude with an instruction profile containing OLD. Change the profile to NEW. Resume that exact session through Kitrun and inspect the effective instructions for a fresh turn.
+- **Pass:** The native session ID and completed turn persist. The effective instruction for the fresh turn contains NEW. Historical context may still mention OLD.
+- **Evidence:** evidence/claude-refreshes-instructions-on-resume/
+- **Scope:** harness-launch
+
+## harness-launch: Interrupted conversation history
 
 ### Scenario: Resume after forced interruption
 

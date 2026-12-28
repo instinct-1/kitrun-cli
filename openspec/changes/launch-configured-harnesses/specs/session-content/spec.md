@@ -62,6 +62,11 @@ Kitrun SHALL accept native hook profiles through `-H` or `--hooks`, including re
 - **WHEN** a selected hook profile lacks a directory for the requested harness
 - **THEN** Kitrun exits nonzero before launch and names the hook profile and harness.
 
+#### Scenario: Grok overlapping discovery sources
+
+- **WHEN** Grok discovers native and Claude-compatible personal customizations and a Kitrun launch selects explicit skills and hooks
+- **THEN** only the requested personal content is active, and each selected hook registration fires once per matching event.
+
 ### Requirement: Standing and optional instructions
 
 Kitrun SHALL include standing instructions on every launch. `-i` and `--instructions` SHALL add named Markdown profiles from `profilesDir/instructions/<name>.md`. Kitrun SHALL accept repeated flags and comma-separated names.
@@ -84,3 +89,13 @@ Kitrun SHALL accept a native personal skill by name without requiring a copy in 
 
 - **WHEN** the user selects one native personal skill immediately after onboarding
 - **THEN** the session retains its repository skills and inherited configuration for other categories.
+
+#### Scenario: Claude customization sources
+
+- **WHEN** a Claude launch selects a personal skill, a native hook profile, and additional instructions
+- **THEN** Claude receives the selected content along with repository skills and standing instructions. Its unrelated settings and applicable managed policy remain effective.
+
+#### Scenario: Kimi explicit skill directories
+
+- **WHEN** a Kimi session selects personal skills and the repository supplies other skills
+- **THEN** Kimi receives the effective combination, including repository precedence and the --ignore repo-skills choice.

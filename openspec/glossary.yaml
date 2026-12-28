@@ -55,9 +55,9 @@ terms:
     definition: The settings a harness loads when the user starts it directly.
 
   - term: managed thread
-    definition: A native Codex conversation that Kitrun tracks by thread ID, original location, and launch selections.
+    definition: A native conversation that Kitrun tracks by harness, native session ID, original location, and launch selections.
     see: [harness]
 
   - term: thread adoption
-    definition: The first successful Kitrun resume of an accessible Codex conversation that Kitrun did not previously track.
+    definition: The first successful Kitrun resume of an accessible native conversation that Kitrun did not previously track.
     see: [managed thread]

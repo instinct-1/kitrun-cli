@@ -57,6 +57,11 @@ Kitrun SHALL detect installed harnesses during `init` and report the native conf
 - **WHEN** the user explicitly selects a different native base for Codex
 - **THEN** Kitrun uses that file for inherited settings and identifies the file and any overrides in the preview.
 
+#### Scenario: First launch across four native configurations
+
+- **WHEN** a configured Claude, Kimi, Grok, or OpenCode user adopts Kitrun with default settings
+- **THEN** the first launch preserves the working native sign-in, model, permissions, personal content, and project instructions.
+
 ### Requirement: Configured paths
 
 Kitrun SHALL expand a leading `~/`, `$NAME`, and `${NAME}` in `skillsDir`, `profilesDir`, and credential executable paths. It SHALL read variables from its startup environment and resolve relative paths against the directory containing `settings.jsonc`.

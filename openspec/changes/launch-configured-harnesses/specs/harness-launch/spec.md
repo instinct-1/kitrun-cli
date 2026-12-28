@@ -60,10 +60,15 @@ Kitrun SHALL forward arguments after `--` to the harness unchanged and in order.
 
 Kitrun SHALL isolate each launch from other sessions in the same repository. Launching or closing a session SHALL preserve persistent harness settings.
 
-#### Scenario: Two simultaneous Codex sessions
+#### Scenario: Two simultaneous sessions
 
-- **WHEN** two Codex sessions select different skills and hooks in the same repository
+- **WHEN** two sessions of the same harness select different skills and hooks in the same repository
 - **THEN** each retains its own selection, including after the other session exits.
+
+#### Scenario: OpenCode provider isolation
+
+- **WHEN** two OpenCode sessions select different targets in the same repository while the ordinary background service is running
+- **THEN** each session uses its own credentials, exact model, skills, and native hook behavior. The existing service retains its configuration.
 
 ### Requirement: Shared targets and harness defaults
 
@@ -79,6 +84,11 @@ A target SHALL support shared provider and credential settings. Each supported h
 - **WHEN** the selected target has no definition for the requested harness
 - **THEN** Kitrun names the target and harness and stops before credential retrieval.
 
+#### Scenario: Kimi resolves a native model alias
+
+- **WHEN** the selected Kitrun target maps a stable model name to a provider model through Kimi configuration
+- **THEN** Kimi uses the intended provider, exact model ID, and credential binding.
+
 ### Requirement: Credential helper invocation
 
 Kitrun SHALL execute the resolved `command` directly with the configured `args` as separate arguments. It SHALL remove the trailing line ending from successful output. A failing helper SHALL prevent harness launch.
@@ -88,9 +98,9 @@ Kitrun SHALL execute the resolved `command` directly with the configured `args` 
 - **WHEN** the configured helper takes an argument containing spaces or shell metacharacters
 - **THEN** Kitrun preserves the argument and supplies the returned value without its trailing line ending. On failure it identifies the helper and variable.
 
-### Requirement: Codex resume picker and adoption
+### Requirement: Resume picker and adoption
 
-`kitrun codex --resume` SHALL list managed threads newest first, with title, last activity, and target. The picker SHALL match the Git worktree root, or the launch directory outside Git. `--resume <thread-id>` SHALL open an accessible Codex thread by ID from any directory.
+`kitrun <harness> --resume` SHALL list that harness's managed threads newest first, with title, last activity, and target. The picker SHALL match the Git worktree root, or the launch directory outside Git. `--resume <thread-id>` SHALL open the exact accessible native conversation for that harness from any directory.
 
 #### Scenario: Worktree and directory lookup
 
@@ -99,12 +109,17 @@ Kitrun SHALL execute the resolved `command` directly with the configured `args` 
 
 #### Scenario: Adopt a native conversation
 
-- **WHEN** the user supplies an accessible unmanaged Codex thread ID from another directory
-- **THEN** Kitrun resumes that thread with its current Codex defaults and explicit flags. After success the original worktree's picker includes it.
+- **WHEN** the user supplies an accessible unmanaged native session ID from another directory
+- **THEN** Kitrun resumes that thread with the selected harness's current defaults and explicit flags. After success the original worktree's picker includes it.
+
+#### Scenario: Exact native identity
+
+- **WHEN** a requested ID is unknown or belongs only to another harness
+- **THEN** Kitrun reports the missing conversation for the requested harness. It opens no existing or new conversation.
 
 ### Requirement: Resume selections
 
-Kitrun SHALL restore saved target, model name, and content selections on Codex resume. It SHALL resolve them against current files. An explicit launch flag overrides the corresponding selection.
+Kitrun SHALL restore saved target, model name, and content selections on resume in each supported harness. It SHALL resolve them against current files. An explicit launch flag overrides the corresponding selection.
 
 #### Scenario: Refresh or replace a saved profile
 
@@ -116,11 +131,16 @@ Kitrun SHALL restore saved target, model name, and content selections on Codex r
 - **WHEN** the user overrides the target without specifying a model
 - **THEN** Kitrun keeps the saved model name if the new target supports it. Otherwise it stops and lists the available names.
 
-### Requirement: Interrupted Codex history
+#### Scenario: Claude refreshes instructions on resume
 
-Kitrun SHALL associate a managed launch with its native thread ID as soon as Codex exposes it. After interruption, the last completed turn SHALL remain resumable without a clean exit.
+- **WHEN** a selected instruction changes after a completed Claude turn
+- **THEN** the resumed Claude session keeps the conversation and receives the current instruction for its next turn.
+
+### Requirement: Interrupted conversation history
+
+Kitrun SHALL associate a managed launch with its native thread ID as soon as the harness exposes it. After interruption, the last completed turn SHALL remain resumable without a clean exit.
 
 #### Scenario: Resume after forced interruption
 
-- **WHEN** a Codex process terminates while a later turn is in progress
+- **WHEN** a harness process terminates while a later turn is in progress
 - **THEN** the Kitrun picker can reopen the same conversation and continue from its completed history.
