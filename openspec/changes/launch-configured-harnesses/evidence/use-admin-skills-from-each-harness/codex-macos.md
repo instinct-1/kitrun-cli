@@ -12,5 +12,10 @@ remained inactive by default. The tester explicitly requested adding
 as a standing instruction.
 
 See the individual scenario receipts for native discovery, exact marker results,
-Git fixture routing, and hook trust. A single combined fresh launch and the
-remaining harnesses are outside this receipt.
+Git fixture routing, and hook trust.
+
+A fresh launch also selected all three artifacts together with
+`-s skill:fixture-one -H notification-fixture -i selectable-fixture` and Codex's
+per-invocation native hook trust option. Its reply contained `KR_STANDING_91`,
+`KR_SELECTABLE_91`, and `KR_VARIANT_91`. It created a new hook marker after the
+previous marker was moved aside. This receipt covers Codex on macOS.
