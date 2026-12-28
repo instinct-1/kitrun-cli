@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::config::{claude_home, env_path, grok_home, home};
 use crate::model::Selection;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
@@ -24,20 +25,22 @@ pub struct Record {
     pub updated: u64,
 }
 
-fn home() -> Result<PathBuf> {
-    Ok(PathBuf::from(
-        std::env::var_os("HOME").context("HOME is not set")?,
-    ))
-}
 pub fn state_root() -> Result<PathBuf> {
-    Ok(std::env::var_os("XDG_STATE_HOME")
-        .map(PathBuf::from)
+    Ok(env_path("XDG_STATE_HOME")
         .unwrap_or(home()?.join(".local/state"))
         .join("kitrun"))
 }
 pub fn run_dir() -> Result<PathBuf> {
-    let path = state_root()?.join("runs").join(Uuid::new_v4().to_string());
-    fs::create_dir_all(&path)?;
+    let runs = state_root()?.join("runs");
+    fs::create_dir_all(&runs)?;
+    let path = runs.join(Uuid::new_v4().to_string());
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(&path)?;
     Ok(path)
 }
 fn key(s: &str) -> String {
@@ -96,7 +99,7 @@ pub fn worktree(cwd: &Path) -> Result<PathBuf> {
     if let Ok(o) = output {
         if o.status.success() {
             let s = String::from_utf8(o.stdout)?;
-            return Ok(fs::canonicalize(s.trim_end())?);
+            return Ok(fs::canonicalize(s.strip_suffix('\n').unwrap_or(&s))?);
         }
     }
     Ok(cwd)
@@ -108,6 +111,7 @@ fn sqlite(path: &Path, query: &str) -> Result<Vec<Value>> {
     let output = Command::new("sqlite3")
         .arg("-readonly")
         .arg("-json")
+        .args(["-cmd", ".timeout 1000"])
         .arg(path)
         .arg(query)
         .output()
@@ -132,8 +136,9 @@ fn find_jsonl(root: &Path, id: &str) -> Result<Option<PathBuf>> {
         return Ok(None);
     }
     for entry in fs::read_dir(root)? {
-        let path = entry?.path();
-        if path.is_dir() {
+        let entry = entry?;
+        let path = entry.path();
+        if entry.file_type()?.is_dir() {
             if let Some(p) = find_jsonl(&path, id)? {
                 return Ok(Some(p));
             }
@@ -143,13 +148,80 @@ fn find_jsonl(root: &Path, id: &str) -> Result<Option<PathBuf>> {
     }
     Ok(None)
 }
+fn modified_at(file: &File) -> Result<u64> {
+    Ok(file
+        .metadata()?
+        .modified()?
+        .duration_since(UNIX_EPOCH)?
+        .as_secs())
+}
+
+fn grok_summary(root: &Path, id: &str) -> Result<Option<(PathBuf, String, u64)>> {
+    if Uuid::parse_str(id).is_err() || !root.is_dir() {
+        return Ok(None);
+    }
+    for entry in fs::read_dir(root)? {
+        let entry = entry?;
+        let path = entry.path().join(id).join("summary.json");
+        let file = match File::open(&path) {
+            Ok(file) => file,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+            Err(err) => return Err(err).with_context(|| format!("reading {}", path.display())),
+        };
+        let updated = modified_at(&file)?;
+        let summary: Value = serde_json::from_reader(file)?;
+        if summary["info"]["id"].as_str() == Some(id)
+            && let Some(cwd) = summary["info"]["cwd"].as_str()
+        {
+            let title = summary["generated_title"]
+                .as_str()
+                .unwrap_or("")
+                .to_string();
+            return Ok(Some((cwd.into(), title, updated)));
+        }
+    }
+    Ok(None)
+}
+
+fn claude_summary(path: &Path) -> Result<Option<(PathBuf, String, u64)>> {
+    let file = File::open(path)?;
+    let updated = modified_at(&file)?;
+    let mut cwd = None;
+    let mut title = String::new();
+    let mut custom_title = None;
+    for line in BufReader::new(file).lines() {
+        let Ok(v) = serde_json::from_str::<Value>(&line?) else {
+            continue;
+        };
+        if cwd.is_none() {
+            cwd = v["cwd"].as_str().map(PathBuf::from);
+        }
+        if let Some(value) = v["customTitle"].as_str() {
+            custom_title = Some(value.to_owned());
+        }
+        if let Some(value) = v["summary"].as_str().or_else(|| v["aiTitle"].as_str()) {
+            title = value.to_owned();
+        } else if title.is_empty() && v["type"] == "user" {
+            let content = &v["message"]["content"];
+            if let Some(value) = content.as_str().or_else(|| {
+                content
+                    .as_array()?
+                    .iter()
+                    .find_map(|item| item["text"].as_str())
+            }) {
+                title = value.to_owned();
+            }
+        }
+    }
+    Ok(cwd.map(|cwd| (cwd, custom_title.unwrap_or(title), updated)))
+}
+
 fn native(harness: &str, id: &str) -> Result<Option<(PathBuf, String, u64)>> {
     let home = home()?;
     let rows = match harness {
         "codex" => {
-            let root = std::env::var_os("CODEX_SQLITE_HOME")
-                .map(PathBuf::from)
-                .or_else(|| std::env::var_os("CODEX_HOME").map(PathBuf::from))
+            let root = env_path("CODEX_SQLITE_HOME")
+                .or_else(|| env_path("CODEX_HOME"))
                 .unwrap_or(home.join(".codex"));
             sqlite(
                 &root.join("state_5.sqlite"),
@@ -159,19 +231,14 @@ fn native(harness: &str, id: &str) -> Result<Option<(PathBuf, String, u64)>> {
                 ),
             )?
         }
-        "grok" => sqlite(
-            &home.join(".grok/sessions/session_search.sqlite"),
-            &format!(
-                "select cwd, title, updated_at as updated from session_docs where session_id={}",
-                sql(id)
-            ),
-        )?,
+        "grok" => return grok_summary(&grok_home()?.join("sessions"), id),
         "opencode" => {
-            let root = std::env::var_os("XDG_DATA_HOME")
-                .map(PathBuf::from)
-                .unwrap_or(home.join(".local/share"));
+            let root = env_path("XDG_DATA_HOME")
+                .unwrap_or(home.join(".local/share"))
+                .join("opencode");
+            let db = root.join(env_path("OPENCODE_DB").unwrap_or_else(|| "opencode.db".into()));
             sqlite(
-                &root.join("opencode/opencode.db"),
+                &db,
                 &format!(
                     "select directory as cwd, title, time_updated / 1000 as updated from session_v2 where id={} and parent_id is null and time_archived is null",
                     sql(id)
@@ -205,17 +272,8 @@ fn native(harness: &str, id: &str) -> Result<Option<(PathBuf, String, u64)>> {
             if Uuid::parse_str(id).is_err() {
                 return Ok(None);
             }
-            if let Some(path) = find_jsonl(&home.join(".claude/projects"), id)? {
-                let file = File::open(path)?;
-                for line in BufReader::new(file).lines().take(64) {
-                    let v: Value = match serde_json::from_str(&line?) {
-                        Ok(v) => v,
-                        Err(_) => continue,
-                    };
-                    if let Some(cwd) = v["cwd"].as_str() {
-                        return Ok(Some((cwd.into(), String::new(), 0)));
-                    }
-                }
+            if let Some(path) = find_jsonl(&claude_home()?.join("projects"), id)? {
+                return claude_summary(&path);
             }
             return Ok(None);
         }
@@ -249,7 +307,7 @@ pub fn lookup(harness: &str, cwd: &Path, id: Option<&str>) -> Result<Record> {
                 bail!("Invalid managed history record");
             }
             record.title = title;
-            record.updated = updated;
+            record.updated = updated.max(record.updated);
             return Ok(record);
         }
         return Ok(Record {
@@ -264,36 +322,20 @@ pub fn lookup(harness: &str, cwd: &Path, id: Option<&str>) -> Result<Record> {
     }
     let root = worktree(cwd)?;
     let dir = state_root()?.join("history").join(key(harness));
-    let mut records = Vec::new();
-    if dir.is_dir() {
-        for entry in fs::read_dir(dir)? {
-            let path = entry?.path();
-            if path.extension().and_then(|v| v.to_str()) != Some("json") {
-                continue;
-            }
-            let record: Record = serde_json::from_reader(File::open(path)?)?;
-            if record.harness != harness || worktree(&record.cwd).ok().as_ref() != Some(&root) {
-                continue;
-            }
-            if let Some((_, title, updated)) = native(harness, &record.id)? {
-                records.push(Record {
-                    title,
-                    updated,
-                    ..record
-                });
-            }
-        }
-    }
-    records.sort_by(|a, b| b.updated.cmp(&a.updated).then(a.id.cmp(&b.id)));
+    let records = managed_records(harness, &root, &dir, |id| native(harness, id))?;
     if records.is_empty() {
         bail!("No managed {harness} conversations for {}", root.display());
     }
-    eprintln!("Managed {harness} conversations:");
+    eprintln!("Managed {harness} conversations");
     for (i, r) in records.iter().enumerate() {
         eprintln!(
-            "{}: {} | {} | {} | {}",
+            "{}. {} | {} | {} | {}",
             i + 1,
-            r.title,
+            r.title
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(120)
+                .collect::<String>(),
             r.updated,
             r.selection.target.as_deref().unwrap_or("default"),
             r.id
@@ -310,18 +352,53 @@ pub fn lookup(harness: &str, cwd: &Path, id: Option<&str>) -> Result<Record> {
         .context("Invalid selection")
 }
 
-/// An ID can be preassigned to Claude and Grok; Codex is identified by its isolated rollout directory.
+fn managed_records(
+    harness: &str,
+    root: &Path,
+    dir: &Path,
+    mut session: impl FnMut(&str) -> Result<Option<(PathBuf, String, u64)>>,
+) -> Result<Vec<Record>> {
+    let mut records = Vec::new();
+    if dir.is_dir() {
+        for entry in fs::read_dir(dir)? {
+            let path = entry?.path();
+            if path.extension().and_then(|v| v.to_str()) != Some("json") {
+                continue;
+            }
+            let record: Record = serde_json::from_reader(File::open(path)?)?;
+            if !record.managed
+                || record.harness != harness
+                || worktree(&record.cwd).ok().as_deref() != Some(root)
+            {
+                continue;
+            }
+            if let Some((_, title, updated)) = session(&record.id)? {
+                records.push(Record {
+                    title,
+                    updated: updated.max(record.updated),
+                    ..record
+                });
+            }
+        }
+    }
+    records.sort_by(|a, b| b.updated.cmp(&a.updated).then(a.id.cmp(&b.id)));
+    Ok(records)
+}
+
+/// New native identities come from launch-specific inputs or outputs.
 pub struct Monitor {
     pub id: Option<String>,
     harness: String,
     selection: Selection,
     run: PathBuf,
+    cwd: PathBuf,
     saved: bool,
 }
-pub fn begin(harness: &str, _cwd: &Path, selection: Selection, run: &Path) -> Result<Monitor> {
+pub fn begin(harness: &str, cwd: &Path, selection: Selection, run: &Path) -> Result<Monitor> {
     let id = match harness {
         "claude" | "grok" => Some(Uuid::new_v4().to_string()),
-        "codex" | "kimi" | "opencode" => None,
+        "opencode" => Some(format!("ses_{}", Uuid::new_v4().simple())),
+        "codex" | "kimi" => None,
         _ => bail!("Unsupported harness {harness}"),
     };
     Ok(Monitor {
@@ -329,6 +406,7 @@ pub fn begin(harness: &str, _cwd: &Path, selection: Selection, run: &Path) -> Re
         harness: harness.into(),
         selection,
         run: run.into(),
+        cwd: fs::canonicalize(cwd)?,
         saved: false,
     })
 }
@@ -337,25 +415,53 @@ fn rollout_ids(root: &Path, ids: &mut Vec<String>) -> Result<()> {
         return Ok(());
     }
     for entry in fs::read_dir(root)? {
-        let path = entry?.path();
-        if path.is_dir() {
-            rollout_ids(&path, ids)?;
-        } else if let Some(name) = path
-            .file_name()
-            .and_then(|x| x.to_str())
-            .and_then(|x| x.strip_suffix(".jsonl"))
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            rollout_ids(&entry.path(), ids)?;
+            continue;
+        }
+        let name = entry.file_name();
+        let Some(id) = name.to_str().and_then(|name| {
+            let name = name.strip_prefix("rollout-")?.strip_suffix(".jsonl")?;
+            name.get(name.len().checked_sub(36)?..)
+        }) else {
+            continue;
+        };
+        if Uuid::parse_str(id).is_err() {
+            continue;
+        }
+        let mut reader = BufReader::new(File::open(entry.path())?);
+        let mut line = String::new();
+        reader.read_line(&mut line)?;
+        let Ok(meta) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+        if meta["type"] == "session_meta"
+            && meta["payload"]["id"].as_str() == Some(id)
+            && meta["payload"]["source"].get("subagent").is_none()
         {
-            if name.len() >= 36 {
-                if let Some(id) = name.get(name.len() - 36..) {
-                    if Uuid::parse_str(id).is_ok() {
-                        ids.push(id.to_string());
-                    }
-                }
-            }
+            ids.push(id.into());
         }
     }
     Ok(())
 }
+
+fn kimi_session_id(run: &Path) -> Result<Option<String>> {
+    let path = run.join("kimi-session.json");
+    let file = match File::open(&path) {
+        Ok(file) => file,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(err).with_context(|| format!("reading {}", path.display())),
+    };
+    let hook: Value =
+        serde_json::from_reader(file).with_context(|| format!("reading {}", path.display()))?;
+    let id = hook["session_id"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .context("Kimi SessionStart payload is missing session_id")?;
+    Ok(Some(id.to_owned()))
+}
+
 impl Monitor {
     /// Call periodically while the child runs, and once after it exits. Never infer identity from a shared store.
     pub fn poll(&mut self) -> Result<bool> {
@@ -373,12 +479,15 @@ impl Monitor {
                 bail!("Multiple Codex rollout IDs in isolated launch home");
             }
         }
+        if self.id.is_none() && self.harness == "kimi" {
+            self.id = kimi_session_id(&self.run)?;
+        }
         if let Some(id) = &self.id {
-            if let Some((cwd, title, updated)) = native(&self.harness, id)? {
+            if let Some((_, title, updated)) = native(&self.harness, id)? {
                 save(&Record {
                     harness: self.harness.clone(),
                     id: id.clone(),
-                    cwd,
+                    cwd: self.cwd.clone(),
                     selection: self.selection.clone(),
                     managed: true,
                     title,
@@ -407,7 +516,7 @@ mod tests {
         fs::write(
             dir.join("2026/01/01")
                 .join(format!("rollout-2026-01-01T00-00-00-{id}.jsonl")),
-            "",
+            serde_json::json!({"type": "session_meta", "payload": {"id": id}}).to_string(),
         )
         .unwrap();
         fs::write(dir.join("bad.jsonl"), "").unwrap();
@@ -416,6 +525,110 @@ mod tests {
         assert_eq!(ids, vec![id]);
         fs::remove_dir_all(dir).unwrap();
     }
+    #[test]
+    fn kimi_hooks_identify_only_their_own_run() {
+        let dir = std::env::temp_dir().join(format!("kitrun-test-{}", Uuid::new_v4()));
+        let first = dir.join("first");
+        let second = dir.join("second");
+        fs::create_dir_all(&first).unwrap();
+        fs::create_dir_all(&second).unwrap();
+        assert_eq!(kimi_session_id(&first).unwrap(), None);
+        fs::write(
+            first.join("kimi-session.json"),
+            r#"{"session_id":"ses_first"}"#,
+        )
+        .unwrap();
+        fs::write(
+            second.join("kimi-session.json"),
+            r#"{"session_id":"ses_second"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            kimi_session_id(&first).unwrap().as_deref(),
+            Some("ses_first")
+        );
+        assert_eq!(
+            kimi_session_id(&second).unwrap().as_deref(),
+            Some("ses_second")
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn picker_filters_linked_worktrees_and_stale_records() {
+        let dir = std::env::temp_dir().join(format!("kitrun-test-{}", Uuid::new_v4()));
+        let repo = dir.join("repo");
+        let sub = repo.join("sub");
+        let other = dir.join("linked");
+        let history = dir.join("history");
+        fs::create_dir_all(&sub).unwrap();
+        fs::create_dir(&history).unwrap();
+        for args in [
+            vec!["init", "-q"],
+            vec![
+                "-c",
+                "user.name=Kitrun",
+                "-c",
+                "user.email=kitrun@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "--allow-empty",
+                "-qm",
+                "fixture",
+            ],
+            vec!["worktree", "add", "--detach", "-q", other.to_str().unwrap()],
+        ] {
+            assert!(
+                Command::new("git")
+                    .args(args)
+                    .current_dir(&repo)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        }
+        for (id, cwd, managed) in [
+            ("older", &repo, true),
+            ("newer", &sub, true),
+            ("deleted", &repo, true),
+            ("unmanaged", &repo, false),
+            ("other", &other, true),
+        ] {
+            let record = Record {
+                harness: "grok".into(),
+                id: id.into(),
+                cwd: cwd.clone(),
+                selection: Selection::default(),
+                managed,
+                title: String::new(),
+                updated: 0,
+            };
+            fs::write(
+                history.join(format!("{id}.json")),
+                serde_json::to_vec(&record).unwrap(),
+            )
+            .unwrap();
+        }
+        let records = managed_records("grok", &worktree(&sub).unwrap(), &history, |id| {
+            let updated = match id {
+                "older" => 1,
+                "newer" => 2,
+                "deleted" => return Ok(None),
+                _ => panic!("unrelated ID queried: {id}"),
+            };
+            Ok(Some((repo.clone(), id.into(), updated)))
+        })
+        .unwrap();
+        assert_eq!(
+            records.into_iter().map(|r| r.id).collect::<Vec<_>>(),
+            ["newer", "older"]
+        );
+        assert_ne!(worktree(&sub).unwrap(), worktree(&other).unwrap());
+        assert_eq!(worktree(&dir).unwrap(), fs::canonicalize(&dir).unwrap());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn only_supported_harnesses_get_preassigned_ids() {
         let dir = Path::new("/tmp");
@@ -437,6 +650,11 @@ mod tests {
                 .id
                 .is_none()
         );
+        let open = begin("opencode", dir, Selection::default(), dir)
+            .unwrap()
+            .id
+            .unwrap();
+        assert!(Uuid::parse_str(open.strip_prefix("ses_").unwrap()).is_ok());
         assert!(begin("other", dir, Selection::default(), dir).is_err());
     }
 }
