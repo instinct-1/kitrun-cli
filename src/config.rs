@@ -190,7 +190,7 @@ fn jsonc(text: &str) -> Result<String> {
     }
     Ok(String::from_utf8(clean)?)
 }
-fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<T> {
+pub(crate) fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<T> {
     let data = fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
     serde_json::from_str(&jsonc(&data)?).with_context(|| format!("parsing {}", path.display()))
 }

@@ -1,40 +1,162 @@
-use super::{instructions, unsupported_content};
+use super::{copy_skill, hooks, instructions};
 use crate::model::Plan;
-use anyhow::{Result, bail};
-use std::process::Command;
+use anyhow::{Context, Result, bail};
+use serde_json::{Map, Value, json};
+use std::{fs, os::unix::fs::symlink, path::Path, process::Command};
 
 pub(super) fn prepare(
     command: &mut Command,
     plan: &Plan,
+    run_dir: &Path,
     resume_id: Option<&str>,
     new_id: Option<&str>,
 ) -> Result<()> {
-    unsupported_content(plan, "claude")?;
     if let Some(provider) = &plan.provider {
-        if provider != "amazon-bedrock-runtime" {
-            bail!("claude target provider {provider} is not yet supported");
+        let flag = match provider.as_str() {
+            "amazon-bedrock-runtime" => Some("CLAUDE_CODE_USE_BEDROCK"),
+            "google-vertex-ai" => Some("CLAUDE_CODE_USE_VERTEX"),
+            "microsoft-foundry" => Some("CLAUDE_CODE_USE_FOUNDRY"),
+            "anthropic" => None,
+            _ => bail!("claude target provider {provider} is not supported"),
+        };
+        for key in [
+            "CLAUDE_CODE_USE_BEDROCK",
+            "CLAUDE_CODE_USE_VERTEX",
+            "CLAUDE_CODE_USE_FOUNDRY",
+            "CLAUDE_CODE_USE_MANTLE",
+            "CLAUDE_CODE_USE_ANTHROPIC_AWS",
+            "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
+            "CLAUDE_CODE_USE_GATEWAY",
+        ] {
+            command.env(key, if flag == Some(key) { "1" } else { "0" });
         }
-        command.env("CLAUDE_CODE_USE_BEDROCK", "1");
         if let Some(region) = &plan.region {
-            command.env("AWS_REGION", region);
+            match provider.as_str() {
+                "amazon-bedrock-runtime" => {
+                    command.env("AWS_REGION", region);
+                }
+                "google-vertex-ai" => {
+                    command.env("CLOUD_ML_REGION", region);
+                }
+                _ => bail!("claude target provider {provider} does not accept a region"),
+            }
         }
-    } else if plan.target.is_some() {
-        bail!("claude target is missing a supported provider");
+    } else if plan.region.is_some() {
+        bail!("claude target region requires a provider");
     }
     if let Some(model) = &plan.model_id {
         command.args(["--model", model]);
     }
-    if let Some(path) = &plan.base_config {
+
+    let native = crate::config::claude_home()?;
+    let alternate = plan
+        .base_config
+        .as_ref()
+        .is_some_and(|path| *path != native.join("settings.json"));
+    let isolate_user = plan.selection.skills.is_some() || plan.manage_hooks || alternate;
+    let stage = run_dir.join("claude-content");
+    let mut settings = Map::new();
+    if isolate_user {
+        // Keep the real Claude home for keychain sign-in, session history, and
+        // policy. Reapply the user's settings, with only selected hooks removed.
+        command.args(["--setting-sources", "project,local"]);
+        let staged = stage.join(".claude");
+        for entry in ["CLAUDE.md", "rules", "agents", "commands"] {
+            if (entry != "commands" || plan.selection.skills.is_none())
+                && native.join(entry).exists()
+            {
+                fs::create_dir_all(&staged)?;
+                symlink(native.join(entry), staged.join(entry))?;
+            }
+        }
+        if let Some(path) = &plan.base_config {
+            settings = crate::config::read_json(path)?;
+        }
+        if plan.manage_hooks {
+            settings.remove("disableAllHooks");
+            settings.insert("hooks".into(), Value::Object(hooks(plan)?));
+        }
+    }
+
+    if plan.provider.is_some() {
+        // Claude's settings env block can override inherited process variables.
+        // Put routing flags in the launch overlay as well, with managed priority
+        // still controlled by Claude.
+        let overlay = settings.entry("env").or_insert_with(|| json!({}));
+        let overlay = overlay
+            .as_object_mut()
+            .context("claude settings env must be an object")?;
+        for (key, value) in command.get_envs() {
+            let key = key.to_string_lossy();
+            if key.starts_with("CLAUDE_CODE_USE_")
+                || key == "AWS_REGION"
+                || key == "CLOUD_ML_REGION"
+            {
+                if let Some(value) = value {
+                    overlay.insert(key.into_owned(), json!(value.to_string_lossy()));
+                }
+            }
+        }
+    }
+
+    let excluded = if plan.selection.ignore_repo_skills {
+        repository_skill_names(&plan.cwd)?
+    } else {
+        Vec::new()
+    };
+    if !excluded.is_empty() {
+        let overrides = settings
+            .entry("skillOverrides")
+            .or_insert_with(|| json!({}));
+        let overrides = overrides
+            .as_object_mut()
+            .context("claude skillOverrides must be an object")?;
+        for name in &excluded {
+            overrides.insert(name.clone(), json!("off"));
+        }
+    }
+    let plugin = run_dir.join("claude-plugin");
+    for skill in &plan.skills {
+        if excluded.contains(&skill.name) {
+            // A distinct namespace allows the personal copy while the plain
+            // repository skill name is disabled.
+            copy_skill(skill, &plugin.join("skills"))?;
+        } else if skill.origin == "repository" {
+            if skill
+                .path
+                .parent()
+                .is_some_and(|p| p.ends_with(".agents/skills"))
+            {
+                copy_skill(skill, &stage.join(".claude/skills"))?;
+            }
+        } else if isolate_user {
+            copy_skill(skill, &stage.join(".claude/skills"))?;
+        }
+    }
+    if plugin.is_dir() {
+        fs::create_dir(plugin.join(".claude-plugin"))?;
+        fs::write(
+            plugin.join(".claude-plugin/plugin.json"),
+            r#"{"name":"kitrun","version":"1.0.0"}"#,
+        )?;
+        command.arg("--plugin-dir").arg(&plugin);
+    }
+    if stage.is_dir() {
+        command.env("CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD", "1");
+        command.arg("--add-dir").arg(&stage);
+    }
+    if !settings.is_empty() {
+        let path = run_dir.join("claude-settings.json");
+        super::private_file(&path, &serde_json::to_vec(&settings)?)?;
         command.arg("--settings").arg(path);
     }
+
     let text = instructions(plan)?;
     if !text.is_empty() {
-        command.args([
-            "--append-system-prompt",
-            &text,
-            "--system-prompt-snapshot",
-            "off",
-        ]);
+        command.args(["--append-system-prompt", &text]);
+    }
+    if !text.is_empty() || resume_id.is_some() {
+        command.args(["--system-prompt-snapshot", "off"]);
     }
     if let Some(id) = resume_id {
         command.args(["--resume", id]);
@@ -42,4 +164,24 @@ pub(super) fn prepare(
         command.args(["--session-id", id]);
     }
     Ok(())
+}
+
+fn repository_skill_names(cwd: &Path) -> Result<Vec<String>> {
+    let mut names = Vec::new();
+    let root = cwd
+        .ancestors()
+        .find(|path| path.join(".git").exists())
+        .unwrap_or(cwd);
+    for ancestor in cwd.ancestors().take_while(|p| p.starts_with(root)) {
+        let dir = ancestor.join(".claude/skills");
+        if dir.is_dir() {
+            for entry in fs::read_dir(dir)? {
+                let entry = entry?;
+                if entry.path().join("SKILL.md").is_file() {
+                    names.push(entry.file_name().to_string_lossy().into_owned());
+                }
+            }
+        }
+    }
+    Ok(names)
 }

@@ -1,18 +1,222 @@
-use super::{instructions, unsupported_content, unsupported_target};
+use super::{copy_skill, hooks, instructions, private_file};
 use crate::model::Plan;
-use anyhow::{Result, bail};
-use std::process::Command;
+use anyhow::{Context, Result, bail};
+use serde_json::json;
+use std::{
+    env, fs,
+    os::unix::fs::symlink,
+    path::{Path, PathBuf},
+    process::Command,
+};
+use toml_edit::{Array, DocumentMut, value};
 
 pub(super) fn prepare(
     command: &mut Command,
     plan: &Plan,
+    run_dir: &Path,
     resume_id: Option<&str>,
     new_id: Option<&str>,
 ) -> Result<()> {
-    unsupported_content(plan, "grok")?;
-    unsupported_target(plan, "grok")?;
-    if plan.base_config.is_some() {
-        bail!("grok alternate base configuration is not yet supported");
+    let home = env::var_os("HOME")
+        .map(PathBuf::from)
+        .context("HOME is unset")?;
+    let native = crate::config::grok_home()?;
+    let alternate = plan
+        .base_config
+        .as_ref()
+        .is_some_and(|p| *p != native.join("config.toml"));
+    let custom_provider = plan
+        .provider
+        .as_deref()
+        .filter(|p| !matches!(*p, "xai" | "grok"));
+    if alternate || plan.manage_skills || plan.manage_hooks || custom_provider.is_some() {
+        let dir = run_dir.join("grok-home");
+        fs::create_dir(&dir)?;
+        fs::create_dir_all(native.join("sessions"))?;
+        symlink(native.join("sessions"), dir.join("sessions"))?;
+        if env::var_os("GROK_AUTH_PATH").is_none() {
+            command.env("GROK_AUTH_PATH", native.join("auth.json"));
+        }
+        command.env("GROK_HOME", &dir);
+        // A running default leader can serve an earlier launch's config. Derive
+        // its socket from this private home instead of an inherited override.
+        command.env_remove("GROK_LEADER_SOCKET");
+        for file in [
+            "AGENTS.md",
+            "GROK.md",
+            "trusted_folders.toml",
+            "sandbox.toml",
+            "managed_config.toml",
+            "managed_config.sig.json",
+            "requirements.toml",
+            "requirements.toml.managed",
+            "requirements.sig.json",
+            "team_hooks.json",
+            "team_hooks.sig.json",
+            "disabled-hooks",
+            "agent_id",
+            "relocations",
+        ] {
+            let source = native.join(file);
+            if source.is_file() {
+                private_file(&dir.join(file), &fs::read(source)?)?;
+            }
+        }
+        for directory in [
+            "agents",
+            "installed-plugins",
+            "mcp",
+            "plugins",
+            "marketplace-cache",
+        ] {
+            let source = native.join(directory);
+            if source.is_dir() {
+                symlink(source, dir.join(directory))?;
+            }
+        }
+        let mut config = match &plan.base_config {
+            Some(path) => fs::read_to_string(path)?
+                .parse::<DocumentMut>()
+                .with_context(|| format!("parsing Grok base configuration {}", path.display()))?,
+            None => DocumentMut::new(),
+        };
+        if plan.manage_hooks {
+            config.remove("hooks");
+            let selected = hooks(plan)?;
+            if !selected.is_empty() {
+                fs::create_dir(dir.join("hooks"))?;
+                private_file(
+                    &dir.join("hooks/kitrun.json"),
+                    &serde_json::to_vec(&json!({ "hooks": selected }))?,
+                )?;
+            }
+            for (vendor, paths) in [
+                (
+                    "CLAUDE",
+                    &[".claude/settings.json", ".claude/settings.local.json"][..],
+                ),
+                ("CURSOR", &[".cursor/hooks.json"][..]),
+                ("CODEX", &[".codex/hooks.json"][..]),
+            ] {
+                if paths.iter().any(|path| has_hooks(&home.join(path))) {
+                    command.env(format!("GROK_{vendor}_HOOKS_ENABLED"), "false");
+                }
+            }
+        } else {
+            let hooks = native.join("hooks");
+            if hooks.is_dir() {
+                fs::create_dir(dir.join("hooks"))?;
+                for entry in fs::read_dir(hooks)? {
+                    let entry = entry?;
+                    if entry.path().is_file() {
+                        private_file(
+                            &dir.join("hooks").join(entry.file_name()),
+                            &fs::read(entry.path())?,
+                        )?;
+                    }
+                }
+            }
+            let registry = native.join("hooks-paths");
+            if registry.is_file() {
+                private_file(&dir.join("hooks-paths"), &fs::read(registry)?)?;
+            }
+        }
+        if plan.manage_skills {
+            let mut paths = Array::new();
+            let mut ignore = config
+                .get("skills")
+                .and_then(|table| table.get("ignore"))
+                .and_then(|item| item.as_array())
+                .cloned()
+                .unwrap_or_default();
+            if plan.selection.skills.is_some() {
+                for vendor in [".agents", ".claude", ".cursor", ".codex"] {
+                    for folder in ["commands", "skills"] {
+                        ignore.push(home.join(vendor).join(folder).to_string_lossy().as_ref());
+                    }
+                }
+            } else if let Some(native_paths) = config
+                .get("skills")
+                .and_then(|table| table.get("paths"))
+                .and_then(|item| item.as_array())
+            {
+                paths = native_paths.clone();
+            }
+            if plan.selection.ignore_repo_skills {
+                let root = plan
+                    .cwd
+                    .ancestors()
+                    .find(|p| p.join(".git").exists())
+                    .unwrap_or(&plan.cwd);
+                for ancestor in plan.cwd.ancestors().take_while(|p| p.starts_with(root)) {
+                    for vendor in [".agents", ".claude", ".cursor", ".grok", ".codex"] {
+                        for folder in ["commands", "skills"] {
+                            ignore.push(
+                                ancestor
+                                    .join(vendor)
+                                    .join(folder)
+                                    .to_string_lossy()
+                                    .as_ref(),
+                            );
+                        }
+                    }
+                }
+            }
+            let stage = dir.join("kitrun-skills");
+            for skill in plan.skills.iter().filter(|s| s.origin != "repository") {
+                copy_skill(skill, &stage)?;
+            }
+            if stage.is_dir() {
+                paths.push(stage.to_string_lossy().as_ref());
+            }
+            if plan.selection.skills.is_none() {
+                for folder in ["skills", "commands"] {
+                    let source = native.join(folder);
+                    if source.is_dir() {
+                        symlink(source, dir.join(folder))?;
+                    }
+                }
+            }
+            config["skills"]["paths"] = value(paths);
+            config["skills"]["ignore"] = value(ignore);
+        } else {
+            for folder in ["skills", "commands"] {
+                let source = native.join(folder);
+                if source.is_dir() {
+                    symlink(source, dir.join(folder))?;
+                }
+            }
+        }
+        if let Some(provider) = custom_provider {
+            let model = plan
+                .model_id
+                .as_deref()
+                .context("custom Grok provider requires a model")?;
+            if config
+                .get("model_providers")
+                .and_then(|table| table.get(provider))
+                .is_none()
+            {
+                bail!(
+                    "Grok provider {provider} is missing from [model_providers] in the base config"
+                );
+            }
+            config["model"][model]["model"] = value(model);
+            config["model"][model]["model_provider"] = value(provider);
+            if plan.credentials.len() == 1 {
+                let variable = plan.credentials.keys().next().unwrap();
+                config["model"][model]["env_key"] = value(variable);
+            }
+        }
+        private_file(&dir.join("config.toml"), config.to_string().as_bytes())?;
+    }
+    if let Some(region) = &plan.region {
+        bail!(
+            "Grok target regions must be configured in the native provider endpoint (got {region})"
+        );
+    }
+    if let Some(model) = &plan.model_id {
+        command.args(["--model", model]);
     }
     let text = instructions(plan)?;
     if !text.is_empty() {
@@ -24,4 +228,13 @@ pub(super) fn prepare(
         command.args(["--session-id", id]);
     }
     Ok(())
+}
+
+fn has_hooks(path: &Path) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+    crate::config::read_json::<serde_json::Value>(path)
+        .map(|value| value.get("hooks").is_some())
+        .unwrap_or(true)
 }

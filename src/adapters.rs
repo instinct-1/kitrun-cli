@@ -8,6 +8,8 @@ mod claude;
 mod grok;
 mod kimi;
 mod opencode;
+mod personal;
+use personal::{copy_skill, hooks, private_file};
 
 pub fn prepare(
     command: &mut Command,
@@ -17,9 +19,9 @@ pub fn prepare(
     new_id: Option<&str>,
 ) -> Result<()> {
     match plan.harness.as_str() {
-        "claude" => claude::prepare(command, plan, resume_id, new_id),
+        "claude" => claude::prepare(command, plan, run_dir, resume_id, new_id),
         "kimi" => kimi::prepare(command, plan, run_dir, resume_id),
-        "grok" => grok::prepare(command, plan, resume_id, new_id),
+        "grok" => grok::prepare(command, plan, run_dir, resume_id, new_id),
         "opencode" => opencode::prepare(command, plan, resume_id),
         other => bail!("no native adapter for {other}"),
     }
@@ -96,7 +98,10 @@ mod tests {
     #[test]
     fn native_identity_and_private_opencode_server() {
         for (harness, expected) in [
-            ("claude", vec!["--resume", "old"]),
+            (
+                "claude",
+                vec!["--system-prompt-snapshot", "off", "--resume", "old"],
+            ),
             ("grok", vec!["--resume", "old"]),
             ("kimi", vec!["--session", "old"]),
             ("opencode", vec!["--standalone", "--session", "old"]),
@@ -128,7 +133,7 @@ mod tests {
 
     #[test]
     fn unsupported_selections_fail_closed() {
-        for harness in ["claude", "grok", "opencode"] {
+        for harness in ["opencode"] {
             let mut p = plan(harness);
             p.manage_skills = true;
             assert!(prepare(&mut Command::new(harness), &p, Path::new("."), None, None).is_err());
