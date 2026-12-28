@@ -27,15 +27,17 @@ impl Fixture {
         self.at("repo", args)
     }
     fn at(&self, cwd: &str, args: &[&str]) -> Output {
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let path = std::env::join_paths(
+            std::iter::once(self.dir.join("bin")).chain(std::env::split_paths(&path)),
+        )
+        .unwrap();
         Command::new(env!("CARGO_BIN_EXE_kitrun"))
             .args(args)
             .env_clear()
             .env("HOME", &self.dir)
             .env("FIXTURE", &self.dir)
-            .env(
-                "PATH",
-                format!("{}:/usr/bin:/bin", self.dir.join("bin").display()),
-            )
+            .env("PATH", path)
             .current_dir(self.dir.join(cwd))
             .output()
             .unwrap()
