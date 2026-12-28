@@ -26,14 +26,17 @@ pub(super) fn prepare(
 
     let native = opencode_home()?;
     let base = plan.base_config.as_deref();
-    let alternate = base.is_some_and(|file| {
-        !["opencode.jsonc", "opencode.json", "config.json"]
-            .iter()
-            .any(|name| file == native.join(name))
-    });
+    let native_override = env::var_os("OPENCODE_CONFIG")
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from);
+    let discovered = native_override
+        .iter()
+        .cloned()
+        .chain(["opencode.jsonc", "opencode.json", "config.json"].map(|name| native.join(name)))
+        .find(|path| path.is_file());
+    let alternate = base.is_some_and(|file| discovered.as_deref() != Some(file));
     let manage_skills = plan.manage_skills || plan.selection.ignore_repo_skills;
-    let switch_resume_model = resume_id.is_some() && plan.target.is_some();
-    if alternate || plan.manage_hooks || manage_skills || switch_resume_model {
+    if alternate || plan.manage_hooks || manage_skills || plan.target.is_some() {
         let isolated = run_dir.join("opencode-config");
         fs::create_dir(&isolated)?;
         let mut config = Value::Object(Map::new());
@@ -51,10 +54,10 @@ pub(super) fn prepare(
                 &mut config,
                 read_config(file, plan.manage_hooks, manage_skills)?,
             );
-        } else if let Some(file) = env::var_os("OPENCODE_CONFIG") {
+        } else if let Some(file) = &native_override {
             merge(
                 &mut config,
-                read_config(Path::new(&file), plan.manage_hooks, manage_skills)?,
+                read_config(file, plan.manage_hooks, manage_skills)?,
             );
         }
         if plan.manage_hooks {
@@ -87,8 +90,8 @@ pub(super) fn prepare(
             command.env("OPENCODE_TEST_HOME", isolated_home);
             link_skills(&isolated.join("skills"), &plan.skills)?;
         }
-        if switch_resume_model {
-            stage_resume_model(&isolated, plan, resume_id.unwrap())?;
+        if plan.target.is_some() {
+            stage_session_model(&isolated, plan, resume_id)?;
         }
         let file = isolated.join("opencode.json");
         write_private(&file, &serde_json::to_string(&config)?)?;
@@ -360,7 +363,7 @@ fn merge(base: &mut Value, next: Value) {
     }
 }
 
-fn stage_resume_model(isolated: &Path, plan: &Plan, id: &str) -> Result<()> {
+fn stage_session_model(isolated: &Path, plan: &Plan, resume_id: Option<&str>) -> Result<()> {
     let provider = provider_id(plan)?;
     let model = plan
         .model_id
@@ -373,13 +376,35 @@ fn stage_resume_model(isolated: &Path, plan: &Plan, id: &str) -> Result<()> {
         fs::remove_file(&plugin)?;
         stage_assets(&native, &plugin)?;
     }
+    // OpenCode uses the starting agent's native model ahead of the global default.
+    // Set the target on primary agents, and switch the existing session on resume.
+    let model = json!({"providerID": provider, "id": model});
+    let switch_model = resume_id
+        .map(|id| {
+            format!(
+                "await ctx.session.switchModel({});",
+                json!({"sessionID": id, "model": model})
+            )
+        })
+        .unwrap_or_default();
     write_private(
-        &plugin.join("kitrun-resume-model.js"),
+        &plugin.join("kitrun-session-model.js"),
         &format!(
-            "export default {{ id: 'kitrun-resume-model', async setup(ctx) {{ await ctx.session.switchModel({}); }} }};",
-            serde_json::to_string(
-                &json!({"sessionID": id, "model": {"providerID": provider, "id": model}})
-            )?,
+            "export default {{
+                id: 'kitrun-session-model',
+                async setup(ctx) {{
+                    const model = {model};
+                    const transform = await ctx.agent.transform(editor => {{
+                        for (const agent of editor.list()) {{
+                            if (agent.mode !== 'subagent') {{
+                                editor.update(agent.id, draft => {{ draft.model = model; }});
+                            }}
+                        }}
+                    }});
+                    {switch_model}
+                    return () => transform.dispose();
+                }}
+            }};"
         ),
     )
 }
