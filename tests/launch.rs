@@ -24,6 +24,9 @@ impl Fixture {
         fs::set_permissions(p, fs::Permissions::from_mode(0o700)).unwrap();
     }
     fn run(&self, args: &[&str]) -> Output {
+        self.at("repo", args)
+    }
+    fn at(&self, cwd: &str, args: &[&str]) -> Output {
         Command::new(env!("CARGO_BIN_EXE_kitrun"))
             .args(args)
             .env_clear()
@@ -33,7 +36,7 @@ impl Fixture {
                 "PATH",
                 format!("{}:/usr/bin:/bin", self.dir.join("bin").display()),
             )
-            .current_dir(self.dir.join("repo"))
+            .current_dir(self.dir.join(cwd))
             .output()
             .unwrap()
     }
@@ -269,4 +272,50 @@ fn repeatable_selections_preserve_registration_order_and_deduplicate_skills() {
     let failed = f.run(&["codex", "-s", "impeccable", "--dry-run"]);
     assert!(!failed.status.success());
     assert!(String::from_utf8_lossy(&failed.stderr).contains("impeccable/codex"));
+}
+
+#[test]
+fn configured_paths_are_independent_of_worktree_and_missing_variables_fail_early() {
+    let f = Fixture::new();
+    f.ok(&["init"]);
+    fs::create_dir(f.dir.join("second repo")).unwrap();
+    f.skill("dot files/shared", "tutor");
+    let mut settings = json!({"skillsDir":"${FIXTURE}/dot files/shared","profilesDir":"profiles",
+        "credentialHelpers":{"key":{"command":"$FIXTURE/dot files/get key","args":["exact $ARG"]}},
+        "harnesses":{"codex":{"defaultTarget":"test","skills":["skill:tutor"]}},
+        "targets":{"test":{"harnesses":{"codex":{"defaultModel":"one","models":{"one":"primary"},
+            "env":{"TEST_TOKEN":{"helper":"key"}}},"claude":{"defaultModel":"two","models":{"two":"second"}}}}}});
+    f.settings(settings.clone());
+    let file = f.dir.join("dot files/get key");
+    fs::write(
+        &file,
+        "#!/bin/sh\n[ \"$1\" = 'exact $ARG' ] || exit 4\nprintf 'fixture value'\n",
+    )
+    .unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o700)).unwrap();
+    let args = ["codex", "--dry-run"];
+    let a: Value = serde_json::from_str(&f.ok(&args)).unwrap();
+    let b: Value = serde_json::from_slice(&f.at("second repo", &args).stdout).unwrap();
+    for k in ["skillsDir", "profilesDir", "credentials", "modelId"] {
+        assert_eq!(a[k], b[k]);
+    }
+    assert_eq!(a["modelId"], "primary");
+    let c: Value =
+        serde_json::from_str(&f.ok(&["claude", "--target", "test", "--dry-run"])).unwrap();
+    assert_eq!(c["modelId"], "second");
+    assert!(f.at("second repo", &["codex"]).status.success());
+    fs::remove_file(f.dir.join("last-run")).unwrap();
+    settings["skillsDir"] = json!("~/dot files/shared");
+    f.settings(settings.clone());
+    let tilde: Value = serde_json::from_str(&f.ok(&args)).unwrap();
+    assert_eq!(a["skillsDir"], tilde["skillsDir"]);
+    settings["credentialHelpers"]["key"]["command"] = json!("${MISSING}/get key");
+    f.settings(settings);
+    for args in [&["codex", "--dry-run"][..], &["codex"][..]] {
+        let o = f.run(args);
+        assert!(!o.status.success());
+        let message = String::from_utf8_lossy(&o.stderr);
+        assert!(message.contains("MISSING") && message.contains("command"));
+    }
+    assert!(!f.dir.join("last-run").exists());
 }
