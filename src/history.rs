@@ -211,6 +211,9 @@ fn grok_summary(root: &Path, id: &str) -> Result<Option<(PathBuf, String, u64)>>
     }
     for entry in fs::read_dir(root)? {
         let entry = entry?;
+        if !entry.file_type()?.is_dir() {
+            continue;
+        }
         let path = entry.path().join(id).join("summary.json");
         let file = match File::open(&path) {
             Ok(file) => file,
