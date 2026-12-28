@@ -1,0 +1,37 @@
+terms:
+  - term: harness
+    definition: A coding tool that Kitrun launches, such as Codex or Claude.
+
+  - term: profile directory
+    definition: The directory that holds Kitrun profile definitions. The default path is ~/.config/kitrun/profiles/.
+    see: [skill profile, hook profile, instruction profile]
+
+  - term: skill
+    definition: A named capability that a harness loads from a skill directory.
+    see: [skill directory]
+
+  - term: skill directory
+    definition: A directory that contains a SKILL.md file and any resources that the skill needs.
+    see: [harness variant]
+
+  - term: harness variant
+    definition: A complete skill directory named for a harness under the skill's root directory. Kitrun selects it when present.
+
+  - term: skill catalog
+    definition: An optional file named skill-catalog.jsonc in the profile directory. It maps individual skill names to directory paths.
+    see: [skill directory, profile directory]
+
+  - term: skill profile
+    definition: A named list of individual skills to load together.
+    see: [skill]
+
+  - term: hook profile
+    definition: A named directory that holds native hook definitions in a separate subdirectory for each supported harness.
+    see: [harness]
+
+  - term: instruction profile
+    definition: A named set of instructions that Kitrun can load for a session.
+
+  - term: standing instructions
+    definition: Instructions that Kitrun includes in every session, including sessions that select additional instruction profiles.
+    see: [instruction profile]
