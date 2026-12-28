@@ -8,6 +8,87 @@ During onboarding, report installed harnesses and their native configuration sou
 
 A shared target can supply connection and credential settings to several harnesses. Each harness section owns its default model, model-name mappings, and credential variable bindings. Run credential helpers directly with a separate argument list during a real launch. Resolve path variables from the startup environment. Resolve relative paths against the settings file's directory.
 
+## Proposed settings examples
+
+With default onboarding, `~/.config/kitrun/settings.jsonc` contains only the two paths. They resolve relative to the settings file. Each omitted category inherits the harness configuration. Setting `harnesses.codex.hooks` to `[]` explicitly disables personal hooks on Kitrun launches.
+
+```jsonc
+{
+  "skillsDir": "skills",
+  "profilesDir": "profiles"
+}
+```
+
+For a Bedrock setup, both targets below use the same credential helper. The existing native Codex profiles use Astra by default. Selecting `sol` changes the model for one launch. The example assumes an instruction profile at `instructions/everyday.md` inside the configured profile directory.
+
+```jsonc
+{
+  "skillsDir": "$DOTFILES/ai/shared/skills",
+  "profilesDir": "$DOTFILES/ai/kitrun-profiles",
+  "standingInstructions": [
+    "everyday"
+  ],
+  "credentialHelpers": {
+    "bedrock": {
+      "command": "$DOTFILES/ai/scripts/get-bedrock-api-key.sh",
+      "args": []
+    }
+  },
+  "harnesses": {
+    "codex": {
+      "defaultTarget": "br-runtime-global"
+    }
+  },
+  "targets": {
+    "br-runtime-global": {
+      "provider": "amazon-bedrock-runtime",
+      "region": "us-west-2",
+      "harnesses": {
+        "codex": {
+          "env": {
+            "AWS_BEARER_TOKEN_BEDROCK": {
+              "helper": "bedrock"
+            }
+          },
+          "defaultModel": "astra",
+          "models": {
+            "astra": "global.openai.gpt-6.2-astra",
+            "sol": "global.openai.gpt-6.2-sol"
+          }
+        }
+      }
+    },
+    "br-runtime-us": {
+      "provider": "amazon-bedrock-runtime",
+      "region": "us-west-2",
+      "harnesses": {
+        "codex": {
+          "env": {
+            "AWS_BEARER_TOKEN_BEDROCK": {
+              "helper": "bedrock"
+            }
+          },
+          "defaultModel": "astra",
+          "models": {
+            "astra": "us.openai.gpt-6.2-astra",
+            "sol": "us.openai.gpt-6.2-sol"
+          }
+        }
+      }
+    }
+  }
+}
+```
+
+For `kitrun codex --target br-runtime-us --model sol -s socratic-tutor --dry-run`, the preview should identify:
+
+- **Target and model** from the flags: `br-runtime-us`, `sol` resolved to `us.openai.gpt-6.2-sol`, region `us-west-2`.
+- **Personal skill** from the flag: `socratic-tutor` and its selected directory. List the discovered repository skills with their own paths.
+- **Instructions and hooks**: the resolved path to `everyday.md` plus the sources of inherited instructions and personal hooks.
+- **Credential**: `AWS_BEARER_TOKEN_BEDROCK` from the resolved path to `get-bedrock-api-key.sh`, with no call to the helper.
+
+The first live milestone uses the existing Bedrock launcher as the baseline. Compare the same target and exact model, then select one personal skill and check that a turn completes with that selection. Native account sign-in is a separate compatibility check on a configured test account.
+
 ## Codex history and isolation
 
 Give each launch its own Codex configuration home. Use a shared native history location and retain each launch's native session files at their original paths. Store the native thread ID as soon as it is available, together with its worktree or non-Git launch directory and Kitrun selections. Kitrun uses this association for its picker. Codex stores and restores the conversation.
