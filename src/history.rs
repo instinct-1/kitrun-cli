@@ -161,6 +161,28 @@ fn modified_at(file: &File) -> Result<u64> {
         .as_secs())
 }
 
+pub(crate) fn grok_session_dir(sessions: &Path, id: &str) -> Result<Option<PathBuf>> {
+    if Uuid::parse_str(id).is_err() {
+        return Ok(None);
+    }
+    let folders = match fs::read_dir(sessions) {
+        Ok(folders) => folders,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    for folder in folders {
+        let folder = folder?;
+        if !folder.file_type()?.is_dir() {
+            continue;
+        }
+        let session = folder.path().join(id);
+        if session.join("summary.json").is_file() {
+            return Ok(Some(session));
+        }
+    }
+    Ok(None)
+}
+
 fn grok_summary(root: &Path, id: &str) -> Result<Option<(PathBuf, String, u64)>> {
     if Uuid::parse_str(id).is_err() || !root.is_dir() {
         return Ok(None);

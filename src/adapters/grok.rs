@@ -218,10 +218,7 @@ pub(super) fn prepare(
     if let Some(model) = &plan.model_id {
         command.args(["--model", model]);
     }
-    let text = instructions(plan)?;
-    if !text.is_empty() {
-        command.args(["--rules", &text]);
-    }
+    apply_instructions(command, &native, plan, run_dir, resume_id)?;
     if let Some(id) = resume_id {
         command.args(["--resume", id]);
     } else if let Some(id) = new_id {
@@ -237,4 +234,58 @@ fn has_hooks(path: &Path) -> bool {
     crate::config::read_json::<serde_json::Value>(path)
         .map(|value| value.get("hooks").is_some())
         .unwrap_or(true)
+}
+
+const INSTRUCTIONS_START: &str = "<!-- kitrun:instructions:start -->";
+const INSTRUCTIONS_END: &str = "<!-- kitrun:instructions:end -->";
+
+fn apply_instructions(
+    command: &mut Command,
+    native: &Path,
+    plan: &Plan,
+    run_dir: &Path,
+    resume_id: Option<&str>,
+) -> Result<()> {
+    let mut text = instructions(plan)?;
+    if !text.is_empty() {
+        text = format!(
+            "{INSTRUCTIONS_START}\n{}\n{INSTRUCTIONS_END}",
+            text.trim_end()
+        );
+    }
+    let Some(id) = resume_id else {
+        if !text.is_empty() {
+            command.args(["--rules", &text]);
+        }
+        return Ok(());
+    };
+    let snapshot = crate::history::grok_session_dir(&native.join("sessions"), id)?
+        .map(|session| session.join("system_prompt.txt"))
+        .filter(|path| path.is_file());
+    let Some(snapshot) = snapshot else {
+        if !text.is_empty() {
+            bail!("cannot refresh Grok instructions for {id}: native system prompt is missing");
+        }
+        return Ok(());
+    };
+    // Grok reloads the saved system prompt on resume in preference to --rules.
+    // Its native prompt-file override preserves the conversation, and this copy
+    // changes only the delimiters Kitrun originally added.
+    let mut prompt = fs::read_to_string(&snapshot)
+        .with_context(|| format!("reading Grok system prompt {}", snapshot.display()))?;
+    if let Some(start) = prompt.find(INSTRUCTIONS_START) {
+        let end = prompt
+            .rfind(INSTRUCTIONS_END)
+            .filter(|end| *end >= start)
+            .context("Grok system prompt is missing the end of its Kitrun instruction block")?;
+        prompt.replace_range(start..end + INSTRUCTIONS_END.len(), &text);
+    } else if text.is_empty() {
+        return Ok(());
+    } else {
+        prompt.push_str(&format!("\n\n<human_rules>\n{text}\n</human_rules>"));
+    }
+    let path = run_dir.join("grok-system-prompt.txt");
+    private_file(&path, prompt.as_bytes())?;
+    command.arg("--system-prompt-file").arg(path);
+    Ok(())
 }
