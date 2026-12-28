@@ -1,7 +1,12 @@
 use super::{instructions, link_skills, write_private};
 use crate::{config::kimi_home, model::Plan};
 use anyhow::{Context, Result, bail};
-use std::{fs, os::unix::fs::symlink, path::Path, process::Command};
+use std::{
+    fs,
+    os::unix::fs::{DirBuilderExt, symlink},
+    path::Path,
+    process::Command,
+};
 use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, TableLike, value};
 
 pub(super) fn prepare(
@@ -10,7 +15,7 @@ pub(super) fn prepare(
     run_dir: &Path,
     resume_id: Option<&str>,
 ) -> Result<()> {
-    let native = kimi_home()?;
+    let native = std::path::absolute(kimi_home()?)?;
     let native_config = native.join("config.toml");
     let base = plan.base_config.as_deref().unwrap_or(&native_config);
     let manage_skills = plan.manage_skills || plan.selection.ignore_repo_skills;
@@ -46,20 +51,24 @@ pub(super) fn prepare(
         text.push_str(&instructions(plan)?);
         write_private(&home.join("AGENTS.md"), &text)?;
     } else if native.join("AGENTS.md").is_file() {
-        symlink(native.join("AGENTS.md"), home.join("AGENTS.md"))?;
+        write_private(
+            &home.join("AGENTS.md"),
+            &read_optional(&native.join("AGENTS.md"))?,
+        )?;
     }
 
-    // These directories hold the native session files, index, and locks. Keep the
-    // index and the original session paths shared across all Kitrun and direct launches.
-    for name in ["sessions", "database", "locks"] {
+    // Share native history and the per-project trust decisions Kimi records.
+    for name in ["sessions", "database", "locks", "workspace-trust"] {
         let path = native.join(name);
-        fs::create_dir_all(&path)
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .recursive(true)
+            .create(&path)
             .with_context(|| format!("creating Kimi state directory {}", path.display()))?;
         symlink(path, home.join(name))?;
     }
     for name in [
         "credentials",
-        "workspace-trust",
         "agents",
         "skills",
         "plugins",
