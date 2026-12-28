@@ -22,7 +22,7 @@ pub fn prepare(
         "claude" => claude::prepare(command, plan, run_dir, resume_id, new_id),
         "kimi" => kimi::prepare(command, plan, run_dir, resume_id),
         "grok" => grok::prepare(command, plan, run_dir, resume_id, new_id),
-        "opencode" => opencode::prepare(command, plan, resume_id),
+        "opencode" => opencode::prepare(command, plan, run_dir, resume_id, new_id),
         other => bail!("no native adapter for {other}"),
     }
 }
@@ -36,6 +36,43 @@ fn instructions(plan: &Plan) -> Result<String> {
         );
     }
     Ok(parts.join("\n\n"))
+}
+
+fn link_skills(dir: &Path, sources: &[crate::model::Source]) -> Result<()> {
+    use std::{collections::HashSet, os::unix::fs::symlink, path::Component};
+    fs::create_dir(dir).with_context(|| format!("creating {}", dir.display()))?;
+    let mut names = HashSet::new();
+    for skill in sources {
+        let name = Path::new(&skill.name);
+        if !matches!(
+            (name.components().next(), name.components().nth(1)),
+            (Some(Component::Normal(_)), None)
+        ) {
+            bail!("invalid skill name: {}", skill.name);
+        }
+        if !names.insert(&skill.name) {
+            bail!("duplicate effective skill: {}", skill.name);
+        }
+        let source = fs::canonicalize(&skill.path)
+            .with_context(|| format!("resolving skill {}", skill.path.display()))?;
+        if !source.join("SKILL.md").is_file() {
+            bail!("skill lacks SKILL.md: {}", source.display());
+        }
+        symlink(&source, dir.join(name))
+            .with_context(|| format!("linking skill {}", skill.name))?;
+    }
+    Ok(())
+}
+
+fn write_private(path: &Path, content: &str) -> Result<()> {
+    use std::{io::Write, os::unix::fs::OpenOptionsExt};
+    fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(path)
+        .and_then(|mut file| file.write_all(content.as_bytes()))
+        .with_context(|| format!("writing {}", path.display()))
 }
 
 fn unsupported_content(plan: &Plan, harness: &str) -> Result<()> {
@@ -97,6 +134,9 @@ mod tests {
 
     #[test]
     fn native_identity_and_private_opencode_server() {
+        let run =
+            std::env::temp_dir().join(format!("kitrun-adapter-test-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&run).unwrap();
         for (harness, expected) in [
             (
                 "claude",
@@ -107,16 +147,10 @@ mod tests {
             ("opencode", vec!["--standalone", "--session", "old"]),
         ] {
             let mut command = Command::new(harness);
-            prepare(
-                &mut command,
-                &plan(harness),
-                Path::new("."),
-                Some("old"),
-                Some("new"),
-            )
-            .unwrap();
+            prepare(&mut command, &plan(harness), &run, Some("old"), Some("new")).unwrap();
             assert_eq!(args(&command), expected);
         }
+        fs::remove_dir_all(run).unwrap();
         for harness in ["claude", "grok"] {
             let mut command = Command::new(harness);
             prepare(
@@ -131,17 +165,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn unsupported_selections_fail_closed() {
-        for harness in ["opencode"] {
-            let mut p = plan(harness);
-            p.manage_skills = true;
-            assert!(prepare(&mut Command::new(harness), &p, Path::new("."), None, None).is_err());
-            p.manage_skills = false;
-            p.manage_hooks = true;
-            assert!(prepare(&mut Command::new(harness), &p, Path::new("."), None, None).is_err());
-        }
-    }
 
     #[test]
     fn kimi_exposes_effective_skills_in_a_private_directory() {

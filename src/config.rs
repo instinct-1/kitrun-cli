@@ -272,7 +272,7 @@ pub(crate) fn grok_home() -> Result<PathBuf> {
     Ok(env_path("GROK_HOME").unwrap_or(home()?.join(".grok")))
 }
 
-fn opencode_config_dir() -> Result<PathBuf> {
+pub(crate) fn opencode_home() -> Result<PathBuf> {
     Ok(env_path("OPENCODE_CONFIG_DIR").unwrap_or(
         env_path("XDG_CONFIG_HOME")
             .unwrap_or(home()?.join(".config"))
@@ -292,7 +292,7 @@ fn native_base(harness: &str) -> Result<Option<PathBuf>> {
         "kimi" => vec![kimi_home()?.join("config.toml")],
         "grok" => vec![grok_home()?.join("config.toml")],
         "opencode" => {
-            let root = opencode_config_dir()?;
+            let root = opencode_home()?;
             env_path("OPENCODE_CONFIG")
                 .into_iter()
                 .chain([root.join("opencode.jsonc"), root.join("opencode.json")])
@@ -320,7 +320,7 @@ fn native_skill_roots(harness: &str) -> Result<Vec<PathBuf>> {
             h.join(".agents/skills"),
         ],
         "opencode" => vec![
-            opencode_config_dir()?.join("skills"),
+            opencode_home()?.join("skills"),
             h.join(".claude/skills"),
             h.join(".agents/skills"),
         ],
