@@ -163,3 +163,43 @@ fn invalid_selector_and_unsupported_hook_stop_launch() {
     assert!(err.contains("buzzer") && err.contains("codex"));
     assert!(!f.dir.join("last-run").exists());
 }
+
+#[test]
+fn preview_identifies_native_model_and_missing_mappings_stop_before_helpers() {
+    let f = Fixture::new();
+    f.ok(&["init"]);
+    let alt = f.dir.join(".config/kitrun/alt.toml");
+    fs::write(
+        &alt,
+        "profile='custom'\nmodel='base'\n[profiles.custom]\nmodel='custom-model'\n",
+    )
+    .unwrap();
+    f.settings(json!({"skillsDir":"skills", "profilesDir":"profiles",
+        "harnesses":{"codex":{"baseConfig":"alt.toml"}},
+        "targets":{"test":{"harnesses":{"codex":{"models":{"tutor":"remote-id"},
+            "env":{"TOKEN":{"helper":"unused"}}}}}},
+        "credentialHelpers":{"unused":{"command":"$FIXTURE/bin/helper"}}
+    }));
+    f.script("helper", "#!/bin/sh\ntouch \"$HOME/helper-called\"\n");
+    let v: Value = serde_json::from_str(&f.ok(&["codex", "--dry-run"])).unwrap();
+    assert_eq!(v["modelId"], "custom-model");
+    assert_eq!(v["baseConfig"], alt.to_str().unwrap());
+    assert_eq!(v["sources"]["model"], "native");
+    let v: Value = serde_json::from_str(&f.ok(&[
+        "codex",
+        "--model",
+        "tutor",
+        "--target",
+        "test",
+        "--dry-run",
+    ]))
+    .unwrap();
+    assert_eq!(v["modelId"], "remote-id");
+    assert_eq!(v["sources"]["model"], "flag");
+    let o = f.run(&["codex", "--model", "missing", "--target", "test"]);
+    assert!(!o.status.success());
+    let message = String::from_utf8_lossy(&o.stderr);
+    assert!(message.contains("missing") && message.contains("test"));
+    assert!(!f.dir.join("last-run").exists());
+    assert!(!f.dir.join("helper-called").exists());
+}

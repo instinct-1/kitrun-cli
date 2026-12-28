@@ -92,7 +92,7 @@ fn credentials(plan: &Plan, command: &mut Command) -> Result<()> {
     let mut fetched = BTreeMap::new();
     for (variable, helper) in &plan.credentials {
         let key = (&helper.command, &helper.args);
-        if !fetched.contains_key(&key) {
+        if let std::collections::btree_map::Entry::Vacant(e) = fetched.entry(key) {
             let result = Command::new(&helper.command)
                 .args(&helper.args)
                 .stdin(Stdio::null())
@@ -119,7 +119,7 @@ fn credentials(plan: &Plan, command: &mut Command) -> Result<()> {
                     helper.command.display()
                 );
             }
-            fetched.insert(key, OsString::from_vec(bytes));
+            e.insert(OsString::from_vec(bytes));
         }
         command.env(variable, &fetched[&key]);
     }
@@ -176,7 +176,42 @@ fn run() -> Result<i32> {
     }
     let plan = config::resolve(harness, cwd, &selection)?;
     if opts.get_flag("dry-run") {
-        println!("{}", serde_json::to_string_pretty(&plan)?);
+        let mut preview = serde_json::to_value(&plan)?;
+        let saved = record.as_ref().map(|r| &r.selection);
+        let source = |key, remembered, configured| {
+            if opts.contains_id(key) {
+                "flag"
+            } else if remembered {
+                "saved-selection"
+            } else if configured {
+                "settings"
+            } else {
+                "native"
+            }
+        };
+        preview["sources"] = serde_json::json!({
+            "skills": source("skills", saved.is_some_and(|s| s.skills.is_some()), plan.selection.skills.is_some()),
+            "hooks": source("hooks", saved.is_some_and(|s| s.hooks.is_some()), plan.manage_hooks),
+            "target": source("target", saved.is_some_and(|s| s.target.is_some()), plan.target.is_some()),
+            "model": source("model", saved.is_some_and(|s| s.model.is_some()), plan.model_id.is_some()),
+        });
+        if harness == "codex"
+            && plan.model_id.is_none()
+            && let Some(path) = &plan.base_config
+        {
+            let config = fs::read_to_string(path)?.parse::<toml_edit::DocumentMut>()?;
+            let profile_model = config
+                .get("profile")
+                .and_then(|v| v.as_str())
+                .and_then(|name| config.get("profiles")?.get(name)?.get("model"));
+            if let Some(model) = profile_model
+                .or_else(|| config.get("model"))
+                .and_then(|v| v.as_str())
+            {
+                preview["modelId"] = serde_json::json!(model);
+            }
+        }
+        println!("{}", serde_json::to_string_pretty(&preview)?);
         return Ok(0);
     }
     let run = history::run_dir()?;

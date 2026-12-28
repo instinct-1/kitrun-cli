@@ -88,13 +88,12 @@ pub(super) fn prepare(
             .context("claude settings env must be an object")?;
         for (key, value) in command.get_envs() {
             let key = key.to_string_lossy();
-            if key.starts_with("CLAUDE_CODE_USE_")
+            if (key.starts_with("CLAUDE_CODE_USE_")
                 || key == "AWS_REGION"
-                || key == "CLOUD_ML_REGION"
+                || key == "CLOUD_ML_REGION")
+                && let Some(value) = value
             {
-                if let Some(value) = value {
-                    overlay.insert(key.into_owned(), json!(value.to_string_lossy()));
-                }
+                overlay.insert(key.into_owned(), json!(value.to_string_lossy()));
             }
         }
     }

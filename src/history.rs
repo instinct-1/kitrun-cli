@@ -101,11 +101,11 @@ pub fn worktree(cwd: &Path) -> Result<PathBuf> {
         .args(["rev-parse", "--show-toplevel"])
         .current_dir(&cwd)
         .output();
-    if let Ok(o) = output {
-        if o.status.success() {
-            let s = String::from_utf8(o.stdout)?;
-            return Ok(fs::canonicalize(s.strip_suffix('\n').unwrap_or(&s))?);
-        }
+    if let Ok(o) = output
+        && o.status.success()
+    {
+        let s = String::from_utf8(o.stdout)?;
+        return Ok(fs::canonicalize(s.strip_suffix('\n').unwrap_or(&s))?);
     }
     Ok(cwd)
 }
@@ -516,20 +516,20 @@ impl Monitor {
         if self.id.is_none() && self.harness == "kimi" {
             self.id = kimi_session_id(&self.run)?;
         }
-        if let Some(id) = &self.id {
-            if let Some((_, title, updated)) = native(&self.harness, id)? {
-                save(&Record {
-                    harness: self.harness.clone(),
-                    id: id.clone(),
-                    cwd: self.cwd.clone(),
-                    scope: Some(self.scope.clone()),
-                    selection: self.selection.clone(),
-                    managed: true,
-                    title,
-                    updated,
-                })?;
-                self.saved = true;
-            }
+        if let Some(id) = &self.id
+            && let Some((_, title, updated)) = native(&self.harness, id)?
+        {
+            save(&Record {
+                harness: self.harness.clone(),
+                id: id.clone(),
+                cwd: self.cwd.clone(),
+                scope: Some(self.scope.clone()),
+                selection: self.selection.clone(),
+                managed: true,
+                title,
+                updated,
+            })?;
+            self.saved = true;
         }
         Ok(self.saved)
     }

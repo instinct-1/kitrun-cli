@@ -172,13 +172,12 @@ fn read_config(path: &Path, manage_hooks: bool, manage_skills: bool) -> Result<V
                         Value::Object(map) => map.get_mut("package"),
                         _ => Some(plugin),
                     };
-                    if let Some(package) = package {
-                        if let Some(spec) = package
+                    if let Some(package) = package
+                        && let Some(spec) = package
                             .as_str()
                             .filter(|spec| spec.starts_with("./") || spec.starts_with("../"))
-                        {
-                            *package = json!(file_url(&parent.join(spec))?);
-                        }
+                    {
+                        *package = json!(file_url(&parent.join(spec))?);
                     }
                 }
             }

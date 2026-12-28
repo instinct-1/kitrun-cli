@@ -89,14 +89,23 @@ pub fn init(profiles_dir: Option<&Path>) -> Result<()> {
         "profiles".into()
     };
     let settings = serde_json::json!({"skillsDir": "skills", "profilesDir": profile_value});
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create_new(true);
     use std::io::Write;
-    writeln!(
-        options.open(&path)?,
-        "{}",
-        serde_json::to_string_pretty(&settings)?
-    )?;
+    use std::os::unix::fs::OpenOptionsExt;
+    let document = serde_json::to_string_pretty(&settings)?;
+    let pending = base.join(format!(".settings-{}", uuid::Uuid::new_v4()));
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&pending)?;
+    let publish = (|| -> Result<()> {
+        writeln!(file, "{document}")?;
+        file.sync_all()?;
+        fs::hard_link(&pending, &path).with_context(|| format!("Creating {}", path.display()))?;
+        Ok(())
+    })();
+    fs::remove_file(&pending)?;
+    publish?;
     for harness in HARNESSES {
         let installed = env::var_os("PATH")
             .is_some_and(|p| env::split_paths(&p).any(|d| d.join(harness).is_file()));
@@ -356,6 +365,9 @@ pub fn resolve(harness: &str, cwd: &Path, selection: &Selection) -> Result<Plan>
         let model_id = match &model_name { Some(name) => Some(th.models.get(name).cloned().ok_or_else(|| anyhow!("model {name} is unavailable on target {target_name} for {harness}; available models: {}", th.models.keys().cloned().collect::<Vec<_>>().join(", ")))?), None => None };
         let mut credentials = BTreeMap::new();
         for (variable, binding) in &th.env {
+            if variable.is_empty() || variable.contains(['=', '\0']) {
+                bail!("invalid environment variable name in target {target_name}");
+            }
             let helper = settings
                 .credential_helpers
                 .get(&binding.helper)
@@ -384,11 +396,8 @@ pub fn resolve(harness: &str, cwd: &Path, selection: &Selection) -> Result<Plan>
             credentials,
         )
     } else {
-        if model_name.is_some() {
-            bail!(
-                "a target is required to resolve model {}",
-                model_name.unwrap()
-            );
+        if let Some(name) = model_name {
+            bail!("a target is required to resolve model {name}");
         }
         (None, None, None, None, BTreeMap::new())
     };
@@ -545,10 +554,13 @@ pub fn resolve(harness: &str, cwd: &Path, selection: &Selection) -> Result<Plan>
     }
     let mut instructions = Vec::new();
     let mut seen = BTreeSet::new();
-    for name in names(&settings.standing_instructions)
-        .into_iter()
-        .chain(names(&hc.instructions))
-        .chain(names(&selection.instructions))
+    for (name, origin) in [
+        (&settings.standing_instructions, "standing"),
+        (&hc.instructions, "harness-default"),
+        (&selection.instructions, "selection"),
+    ]
+    .into_iter()
+    .flat_map(|(values, origin)| names(values).into_iter().map(move |name| (name, origin)))
     {
         valid_name(&name)?;
         if !seen.insert(name.clone()) {
@@ -561,7 +573,7 @@ pub fn resolve(harness: &str, cwd: &Path, selection: &Selection) -> Result<Plan>
         instructions.push(Source {
             name,
             path,
-            origin: "profile".into(),
+            origin: origin.into(),
         });
     }
     let effective = Selection {
