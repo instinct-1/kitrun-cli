@@ -1,0 +1,224 @@
+use crate::model::Plan;
+use anyhow::{Context, Result, bail};
+use serde_json::{Map, Value};
+use std::{
+    collections::HashSet,
+    env, fs,
+    os::unix::fs::symlink,
+    path::{Path, PathBuf},
+    process::Command,
+};
+use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, value};
+
+fn link_existing(src: &Path, dst: &Path) -> Result<()> {
+    if src.exists() {
+        symlink(src, dst)
+            .with_context(|| format!("Linking {} to {}", dst.display(), src.display()))?;
+    }
+    Ok(())
+}
+
+fn skill_files(dir: &Path, files: &mut Vec<PathBuf>, visited: &mut HashSet<PathBuf>) -> Result<()> {
+    if !dir.is_dir() || !visited.insert(fs::canonicalize(dir)?) {
+        return Ok(());
+    }
+    let file = dir.join("SKILL.md");
+    if file.is_file() {
+        files.push(file);
+        return Ok(());
+    }
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        if !entry.file_name().as_encoded_bytes().starts_with(b".") {
+            skill_files(&entry.path(), files, visited)?;
+        }
+    }
+    Ok(())
+}
+
+fn set_skills(
+    doc: &mut DocumentMut,
+    plan: &Plan,
+    run: &Path,
+    native: &Path,
+    home: &Path,
+) -> Result<()> {
+    let dir = run.join("skills");
+    if !plan.manage_skills {
+        return link_existing(&native.join("skills"), &dir);
+    }
+    fs::create_dir_all(&dir)?;
+    link_existing(&native.join("skills/.system"), &dir.join(".system"))?;
+    let mut keep = HashSet::new();
+    for skill in &plan.skills {
+        if skill.origin == "repository" {
+            keep.insert(fs::canonicalize(skill.path.join("SKILL.md"))?);
+        } else {
+            symlink(&skill.path, dir.join(&skill.name))?;
+        }
+    }
+    // Native discovery still scans ~/.agents and the repository under a private CODEX_HOME.
+    let mut roots = vec![home.join(".agents/skills")];
+    let worktree = crate::history::worktree(&plan.cwd)?;
+    for ancestor in plan
+        .cwd
+        .ancestors()
+        .take_while(|p| p.starts_with(&worktree))
+    {
+        roots.push(ancestor.join(".agents/skills"));
+        roots.push(ancestor.join(".codex/skills"));
+    }
+    let mut files = Vec::new();
+    let mut visited = HashSet::new();
+    for root in roots {
+        skill_files(&root, &mut files, &mut visited)?;
+    }
+    let mut entries = match doc["skills"]
+        .as_table_like_mut()
+        .and_then(|t| t.remove("config"))
+    {
+        Some(item) => item
+            .into_array_of_tables()
+            .map_err(|_| anyhow::anyhow!("Invalid native skills.config"))?,
+        None => ArrayOfTables::new(),
+    };
+    for file in files {
+        if !keep.contains(&fs::canonicalize(&file)?) {
+            let mut entry = Table::new();
+            entry["path"] = value(file.to_string_lossy().as_ref());
+            entry["enabled"] = value(false);
+            entries.push(entry);
+        }
+    }
+    if !entries.is_empty() {
+        doc["skills"]["config"] = value(
+            Item::ArrayOfTables(entries)
+                .into_value()
+                .expect("valid skill entries"),
+        );
+    }
+    Ok(())
+}
+
+fn hooks(plan: &Plan, native: &Path, run: &Path) -> Result<()> {
+    let dest = run.join("hooks.json");
+    if !plan.manage_hooks {
+        return link_existing(&native.join("hooks.json"), &dest);
+    }
+    let mut events = Map::new();
+    for source in &plan.hooks {
+        let file = source.path.join("hooks.json");
+        let data: Value = serde_json::from_slice(
+            &fs::read(&file).with_context(|| format!("Reading hook profile {}", file.display()))?,
+        )?;
+        let groups = data
+            .get("hooks")
+            .and_then(Value::as_object)
+            .with_context(|| format!("Expected hooks object in {}", file.display()))?;
+        for (name, additions) in groups {
+            let additions = additions
+                .as_array()
+                .context("Native hook groups must be an array")?;
+            events
+                .entry(name)
+                .or_insert_with(|| Value::Array(Vec::new()))
+                .as_array_mut()
+                .unwrap()
+                .extend(additions.iter().cloned());
+        }
+    }
+    fs::write(
+        dest,
+        serde_json::to_vec_pretty(&serde_json::json!({"hooks":events}))?,
+    )?;
+    Ok(())
+}
+
+pub fn prepare(cmd: &mut Command, plan: &Plan, run: &Path, resume: Option<&str>) -> Result<()> {
+    let home = PathBuf::from(env::var_os("HOME").context("HOME is unset")?);
+    let native = env::var_os("CODEX_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".codex"));
+    if run == native {
+        bail!("The Codex launch home must be private to this session");
+    }
+    let mut doc = match plan.base_config.as_ref() {
+        Some(path) => fs::read_to_string(path)?
+            .parse::<DocumentMut>()
+            .with_context(|| format!("Parsing {}", path.display()))?,
+        None => DocumentMut::new(),
+    };
+    if let Some(model) = &plan.model_id {
+        doc["model"] = value(model.as_str());
+    }
+    if let Some(provider) = &plan.provider {
+        doc["model_provider"] = value(provider.as_str());
+        if provider.starts_with("amazon-bedrock")
+            && let Some(region) = &plan.region
+        {
+            doc["model_providers"][provider]["aws"]["region"] = value(region.as_str());
+        }
+    }
+    if !plan.credentials.is_empty() {
+        doc["features"]["shell_snapshot"] = value(false);
+    }
+    if plan.manage_hooks && !plan.hooks.is_empty() {
+        doc["features"]["hooks"] = value(true);
+    }
+    // Keep authentication and installed extensions under their native owner.
+    for name in [
+        "auth.json",
+        "agents",
+        "plugins",
+        ".credentials",
+        "rules",
+        "AGENTS.override.md",
+    ] {
+        link_existing(&native.join(name), &run.join(name))?;
+    }
+    if native.is_dir() {
+        for entry in fs::read_dir(&native)? {
+            let ent = entry?;
+            if ent.file_name().to_string_lossy().ends_with(".config.toml") {
+                link_existing(&ent.path(), &run.join(ent.file_name()))?;
+            }
+        }
+    }
+    let inherited = native.join("AGENTS.md");
+    if plan.instructions.is_empty() {
+        link_existing(&inherited, &run.join("AGENTS.md"))?;
+    } else {
+        let preferred = native.join("AGENTS.override.md");
+        let source = if preferred.is_file() {
+            &preferred
+        } else {
+            &inherited
+        };
+        let mut text = if source.is_file() {
+            fs::read_to_string(source)?
+        } else {
+            String::new()
+        };
+        for profile in &plan.instructions {
+            text.push_str("\n\n");
+            text.push_str(&fs::read_to_string(&profile.path)?);
+        }
+        if preferred.exists() {
+            fs::remove_file(run.join("AGENTS.override.md"))?;
+        }
+        fs::write(run.join("AGENTS.md"), text)?;
+    }
+    set_skills(&mut doc, plan, run, &native, &home)?;
+    hooks(plan, &native, run)?;
+    fs::write(run.join("config.toml"), doc.to_string())?;
+    cmd.env("CODEX_HOME", run)
+        .env(
+            "CODEX_SQLITE_HOME",
+            env::var_os("CODEX_SQLITE_HOME").unwrap_or(native.into_os_string()),
+        )
+        .arg("--no-daemon");
+    if let Some(id) = resume {
+        cmd.args(["resume", id]);
+    }
+    Ok(())
+}

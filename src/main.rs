@@ -1,4 +1,266 @@
-fn main() {
-    eprintln!("Kitrun launcher is under development");
-    std::process::exit(1);
+mod adapters;
+mod admin;
+mod codex;
+mod config;
+mod history;
+mod model;
+
+use anyhow::{Context, Result, bail};
+use clap::{Arg, ArgAction, Command as Cli, builder::OsStringValueParser};
+use model::{HARNESSES, Plan};
+use std::{
+    collections::BTreeMap,
+    env,
+    ffi::OsString,
+    fs,
+    os::unix::ffi::OsStringExt,
+    os::unix::fs::PermissionsExt,
+    os::unix::process::ExitStatusExt,
+    path::Path,
+    process::{Command, ExitCode, Stdio},
+    time::Duration,
+};
+
+fn cli() -> Cli {
+    let init = Cli::new("init")
+        .about("Create settings and profile directories")
+        .arg(
+            Arg::new("profiles-dir")
+                .long("profiles-dir")
+                .value_name("PATH")
+                .value_parser(OsStringValueParser::new()),
+        );
+    let mut cli = Cli::new("kitrun")
+        .version(env!("CARGO_PKG_VERSION"))
+        .about("Launch a coding harness with per-session settings")
+        .subcommand_required(true)
+        .arg_required_else_help(true)
+        .subcommand(init);
+    for harness in HARNESSES {
+        let mut launch = Cli::new(harness)
+            .about("Launch the native harness")
+            .arg(
+                Arg::new("resume")
+                    .long("resume")
+                    .num_args(0..=1)
+                    .value_name("THREAD_ID")
+                    .help("Resume by native ID or pick a thread from this worktree"),
+            )
+            .arg(
+                Arg::new("dry-run")
+                    .long("dry-run")
+                    .action(ArgAction::SetTrue)
+                    .help("Print the resolved configuration without fetching credentials"),
+            )
+            .arg(Arg::new("target").long("target").value_name("NAME"))
+            .arg(Arg::new("model").long("model").value_name("NAME"))
+            .arg(
+                Arg::new("ignore")
+                    .long("ignore")
+                    .value_parser(["repo-skills"])
+                    .value_name("SOURCE"),
+            )
+            .arg(
+                Arg::new("native")
+                    .last(true)
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .value_parser(OsStringValueParser::new())
+                    .value_name("HARNESS_ARGS"),
+            );
+        for (id, short, description) in [
+            ("skills", 's', "Select individual skills or profiles"),
+            ("hooks", 'H', "Select native hook profiles"),
+            ("instructions", 'i', "Add instruction profiles"),
+        ] {
+            launch = launch.arg(
+                Arg::new(id)
+                    .long(id)
+                    .short(short)
+                    .action(ArgAction::Append)
+                    .value_name("NAME[,NAME...]")
+                    .value_delimiter(',')
+                    .help(description),
+            );
+        }
+        cli = cli.subcommand(launch);
+    }
+    cli
+}
+
+fn credentials(plan: &Plan, command: &mut Command) -> Result<()> {
+    let mut fetched = BTreeMap::new();
+    for (variable, helper) in &plan.credentials {
+        let key = (&helper.command, &helper.args);
+        if !fetched.contains_key(&key) {
+            let result = Command::new(&helper.command)
+                .args(&helper.args)
+                .stdin(Stdio::null())
+                .stderr(Stdio::null())
+                .output()
+                .with_context(|| format!("Starting {} for {variable}", helper.command.display()))?;
+            if !result.status.success() {
+                bail!(
+                    "Credential helper {} failed for {variable} ({})",
+                    helper.command.display(),
+                    result.status
+                );
+            }
+            let mut bytes = result.stdout;
+            if bytes.last() == Some(&b'\n') {
+                bytes.pop();
+                if bytes.last() == Some(&b'\r') {
+                    bytes.pop();
+                }
+            }
+            if bytes.is_empty() || bytes.contains(&0) {
+                bail!(
+                    "Credential helper {} returned an invalid value for {variable}",
+                    helper.command.display()
+                );
+            }
+            fetched.insert(key, OsString::from_vec(bytes));
+        }
+        command.env(variable, &fetched[&key]);
+    }
+    Ok(())
+}
+
+fn run() -> Result<i32> {
+    let args = cli().get_matches();
+    let (harness, opts) = args.subcommand().expect("subcommand required");
+    if harness == "init" {
+        config::init(opts.get_one::<OsString>("profiles-dir").map(Path::new))?;
+        admin::install()?;
+        return Ok(0);
+    }
+    if !config::settings_path()?.is_file() {
+        bail!("Kitrun is not configured. Run 'kitrun init' first.");
+    }
+    let cwd = env::current_dir()?;
+    let record = if opts.contains_id("resume") {
+        Some(history::lookup(
+            harness,
+            &cwd,
+            opts.get_one::<String>("resume").map(String::as_str),
+        )?)
+    } else {
+        None
+    };
+    let cwd = record.as_ref().map(|r| r.cwd.as_path()).unwrap_or(&cwd);
+    let mut selection = record
+        .as_ref()
+        .map(|r| r.selection.clone())
+        .unwrap_or_default();
+    let list = |id| {
+        opts.get_many::<String>(id)
+            .map(|values| values.cloned().collect::<Vec<_>>())
+    };
+    if let Some(values) = list("skills") {
+        selection.skills = Some(values);
+    }
+    if let Some(values) = list("hooks") {
+        selection.hooks = Some(values);
+    }
+    if let Some(values) = list("instructions") {
+        selection.instructions = values;
+    }
+    if opts.contains_id("ignore") {
+        selection.ignore_repo_skills = true;
+    }
+    if let Some(name) = opts.get_one::<String>("target") {
+        selection.target = Some(name.clone());
+    }
+    if let Some(name) = opts.get_one::<String>("model") {
+        selection.model = Some(name.clone());
+    }
+    let plan = config::resolve(harness, cwd, &selection)?;
+    if opts.get_flag("dry-run") {
+        println!("{}", serde_json::to_string_pretty(&plan)?);
+        return Ok(0);
+    }
+    let run = history::run_dir()?;
+    fs::set_permissions(&run, fs::Permissions::from_mode(0o700))?;
+    if plan.skills.iter().any(|s| s.origin == "built-in") {
+        admin::install()?;
+    }
+    let mut monitor = if record.is_none() {
+        Some(history::begin(harness, cwd, plan.selection.clone(), &run)?)
+    } else {
+        None
+    };
+    let mut command = Command::new(harness);
+    command
+        .current_dir(cwd)
+        .env("KITRUN_SETTINGS", &plan.settings_path)
+        .env("KITRUN_SKILLS_DIR", &plan.skills_dir)
+        .env("KITRUN_PROFILES_DIR", &plan.profiles_dir);
+    let resume = record.as_ref().map(|r| r.id.as_str());
+    if harness == "codex" {
+        codex::prepare(&mut command, &plan, &run, resume)?;
+    } else {
+        adapters::prepare(
+            &mut command,
+            &plan,
+            &run,
+            resume,
+            monitor.as_ref().and_then(|m| m.id.as_deref()),
+        )?;
+    }
+    if let Some(args) = opts.get_many::<OsString>("native") {
+        command.args(args);
+    }
+    credentials(&plan, &mut command)?;
+    let mut child = command
+        .spawn()
+        .with_context(|| format!("Starting {harness} in {}", cwd.display()))?;
+    let mut history_warning = None;
+    let status = loop {
+        if let Some(m) = monitor.as_mut() {
+            match m.poll() {
+                Ok(true) => {
+                    monitor = None;
+                    history_warning = None;
+                }
+                Ok(false) => {}
+                Err(e) => {
+                    history_warning = Some(e);
+                }
+            }
+        }
+        if let Some(s) = child.try_wait()? {
+            break s;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    };
+    if let Some(m) = monitor.as_mut() {
+        match m.poll() {
+            Ok(true) => history_warning = None,
+            Ok(false) if status.success() => {
+                eprintln!("Kitrun did not observe a new native conversation.")
+            }
+            Err(e) => history_warning = Some(e),
+            _ => {}
+        }
+    }
+    if let Some(err) = history_warning {
+        eprintln!("Could not record session metadata: {err:#}");
+    }
+    if status.success()
+        && let Some(r) = record
+    {
+        history::mark_success(r, plan.selection)?;
+    }
+    Ok(status
+        .code()
+        .unwrap_or_else(|| 128 + status.signal().unwrap_or(1)))
+}
+fn main() -> ExitCode {
+    match run() {
+        Ok(code) => ExitCode::from(code as u8),
+        Err(err) => {
+            eprintln!("kitrun: {err:#}");
+            ExitCode::FAILURE
+        }
+    }
 }
