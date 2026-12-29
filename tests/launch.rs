@@ -1474,6 +1474,7 @@ fn orphaned_resume_reconciles_only_a_new_turn_from_its_own_launch() {
         let native = f.dir.join(".codex");
         fs::create_dir(&native).unwrap();
         let id = "00000000-0000-4000-9000-000000000097";
+        let other = "00000000-0000-4000-9000-000000000098";
         let turn = r#"{"type":"event_msg","payload":{"type":"task_complete"}}"#;
         let rollout = native.join("rollout.jsonl");
         fs::write(&rollout, format!("{turn}\n")).unwrap();
@@ -1482,7 +1483,10 @@ fn orphaned_resume_reconciles_only_a_new_turn_from_its_own_launch() {
                 .arg(native.join("state_5.sqlite"))
                 .arg(format!(
                     "create table threads(id, cwd, title, updated_at, rollout_path, archived, model_provider);
-                    insert into threads values('{id}', '{}', 'fixture', 1, '{}', 0, 'fixture');",
+                    insert into threads values('{id}', '{}', 'fixture', 1, '{}', 0, 'fixture');
+                    insert into threads values('{other}', '{}', 'other', 2, '{}', 0, 'fixture');",
+                    f.dir.join("repo").display(),
+                    rollout.display(),
                     f.dir.join("repo").display(),
                     rollout.display(),
                 ))
@@ -1530,6 +1534,7 @@ exit 7
         let blocked = f.run(&["codex", "--resume", id, "--dry-run"]);
         assert!(!blocked.status.success());
         assert!(String::from_utf8_lossy(&blocked.stderr).contains("still active"));
+        f.ok(&["codex", "--resume", other, "--dry-run"]);
         f.script("kimi", "#!/bin/sh\nexit 0\n");
         f.ok(&["kimi"]);
         assert!(run.join("config.toml").is_file());
@@ -2002,4 +2007,86 @@ fn installer_new_nested_skill_can_make_bare_profile_name_ambiguous() {
     let failed = f.run(&["codex", "--dry-run"]);
     assert!(!failed.status.success());
     assert!(String::from_utf8_lossy(&failed.stderr).contains("ambiguous style"));
+}
+
+#[test]
+fn resume_preview_uses_pending_association_without_persisting_history() {
+    let f = Fixture::new();
+    f.ok(&["init"]);
+    f.skill(".config/kitrun/skills", "remembered");
+    let cwd = f.dir.join("repo").canonicalize().unwrap();
+    assert!(
+        Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&cwd)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let native = f.dir.join(".codex");
+    fs::create_dir(&native).unwrap();
+    let db = native.join("state_5.sqlite");
+    let rollout = native.join("rollout.jsonl");
+    fs::write(&rollout, "").unwrap();
+    let id = "00000000-0000-4000-9000-000000000095";
+    assert!(
+        Command::new("sqlite3")
+            .arg(&db)
+            .arg(format!(
+                "create table threads(id, cwd, title, updated_at, archived, rollout_path);
+                 insert into threads values('{id}', '{}', 'fixture', 1, 0, '{}');",
+                cwd.display(),
+                rollout.display(),
+            ))
+            .status()
+            .unwrap()
+            .success()
+    );
+    let state = f.dir.join(".local/state/kitrun");
+    let history = state.join("history");
+    let preview = f.ok(&["codex", "--resume", id, "--dry-run"]);
+    assert!(!preview.contains("remembered"));
+    assert!(!history.exists());
+
+    let run = state.join("runs").join(uuid::Uuid::new_v4().to_string());
+    fs::create_dir_all(&run).unwrap();
+    let pending = run.join(".kitrun-history-v1");
+    let metadata = json!({
+        "store": db,
+        "launch": {"New": {
+            "harness": "codex", "id": id, "cwd": cwd, "scope": cwd,
+            "selection": {"skills": ["remembered"]}
+        }}
+    })
+    .to_string();
+    fs::write(&pending, &metadata).unwrap();
+
+    f.ok(&["codex", "--dry-run"]);
+    let exact = f.ok(&["codex", "--resume", id, "--dry-run"]);
+    let mut picker = f
+        .command("repo", &["codex", "--resume", "--dry-run"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    picker.stdin.take().unwrap().write_all(b"1\n").unwrap();
+    let picked = picker.wait_with_output().unwrap();
+    assert!(
+        picked.status.success(),
+        "{}",
+        String::from_utf8_lossy(&picked.stderr)
+    );
+    assert_eq!(picked.stdout, exact.as_bytes());
+    let plan: Value = serde_json::from_str(&exact).unwrap();
+    assert_eq!(plan["sources"]["skills"], "saved-selection");
+    assert!(exact.contains("remembered"));
+    assert!(!history.exists());
+    assert_eq!(fs::read_to_string(&pending).unwrap(), metadata);
+
+    f.codex_snapshot("");
+    f.ok(&["codex", "--resume", id]);
+    assert!(!pending.exists());
+    assert!(history.is_dir());
+    assert_eq!(f.ok(&["codex", "--resume", id, "--dry-run"]), exact);
 }

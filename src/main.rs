@@ -161,17 +161,21 @@ fn run() -> Result<i32> {
         bail!("Kitrun is not configured. Run 'kitrun init' first.");
     }
     let cwd = env::current_dir()?;
-    history::recover()?;
+    let dry_run = opts.get_flag("dry-run");
+    if !dry_run {
+        history::recover()?;
+    }
     let (record, resume_lock) = if opts.contains_id("resume") {
-        let selected = history::lookup(
-            harness,
-            &cwd,
-            opts.get_one::<String>("resume").map(String::as_str),
-        )?;
-        let lock = history::lock(harness, &selected.id)?;
-        history::guard_resume(harness, &selected.id)?;
-        let record = history::lookup(harness, &cwd, Some(&selected.id))?;
-        (Some(record), Some(lock))
+        let id = opts.get_one::<String>("resume").map(String::as_str);
+        if dry_run {
+            (Some(history::preview_resume(harness, &cwd, id)?), None)
+        } else {
+            let selected = history::lookup(harness, &cwd, id)?;
+            let lock = history::lock(harness, &selected.id)?;
+            history::guard_resume(harness, &selected.id)?;
+            let record = history::lookup(harness, &cwd, Some(&selected.id))?;
+            (Some(record), Some(lock))
+        }
     } else {
         (None, None)
     };
@@ -227,7 +231,7 @@ fn run() -> Result<i32> {
         history::check_codex_provider(&record.id, target, provider)?;
     }
     adapters::validate(&plan, record.as_ref().map(|r| r.id.as_str()))?;
-    if opts.get_flag("dry-run") {
+    if dry_run {
         let mut preview = serde_json::to_value(&plan)?;
         // Native arguments can contain prompt text, tokens and vendor-specific
         // settings. Report their presence without logging or persisting them.

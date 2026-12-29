@@ -424,9 +424,24 @@ fn native(harness: &str, id: &str) -> Result<Option<NativeSummary>> {
 
 /// Verify the exact native ID before returning either a saved or adoptable record.
 pub fn lookup(harness: &str, cwd: &Path, id: Option<&str>) -> Result<Record> {
+    lookup_with_recovery(harness, cwd, id, &HashMap::new())
+}
+
+fn lookup_with_recovery(
+    harness: &str,
+    cwd: &Path,
+    id: Option<&str>,
+    recovered: &HashMap<String, Record>,
+) -> Result<Record> {
     if let Some(id) = id {
         let (native_cwd, title, updated) = native(harness, id)?
             .with_context(|| format!("No accessible {harness} conversation with ID {id}"))?;
+        if let Some(record) = recovered.get(id) {
+            let mut record = record.clone();
+            record.title = title;
+            record.updated = updated.max(record.updated);
+            return Ok(record);
+        }
         let path = record_path(harness, id)?;
         if path.is_file() {
             let mut record: Record = serde_json::from_reader(File::open(path)?)?;
@@ -450,7 +465,9 @@ pub fn lookup(harness: &str, cwd: &Path, id: Option<&str>) -> Result<Record> {
     }
     let root = worktree(cwd)?;
     let dir = state_root()?.join("history").join(key(harness));
-    let records = managed_records(harness, &root, &dir, |ids| native_sessions(harness, ids))?;
+    let records = managed_records(harness, &root, &dir, recovered, |ids| {
+        native_sessions(harness, ids)
+    })?;
     if records.is_empty() {
         bail!("No managed {harness} conversations for {}", root.display());
     }
@@ -515,6 +532,7 @@ fn managed_records(
     harness: &str,
     root: &Path,
     dir: &Path,
+    recovered: &HashMap<String, Record>,
     sessions: impl FnOnce(&[&str]) -> Result<HashMap<String, NativeSummary>>,
 ) -> Result<Vec<Record>> {
     let mut records = Vec::new();
@@ -535,20 +553,22 @@ fn managed_records(
                     continue;
                 }
             };
-            if !record.managed
-                || record.harness != harness
-                || record.scope.as_deref().or_else(|| {
-                    legacy_scopes
-                        .entry(record.cwd.clone())
-                        .or_insert_with(|| worktree(&record.cwd).ok())
-                        .as_deref()
-                }) != Some(root)
-            {
-                continue;
+            if !recovered.contains_key(&record.id) {
+                records.push(record);
             }
-            records.push(record);
         }
     }
+    records.extend(recovered.values().cloned());
+    records.retain(|record| {
+        record.managed
+            && record.harness == harness
+            && record.scope.as_deref().or_else(|| {
+                legacy_scopes
+                    .entry(record.cwd.clone())
+                    .or_insert_with(|| worktree(&record.cwd).ok())
+                    .as_deref()
+            }) == Some(root)
+    });
     let ids = records
         .iter()
         .map(|record| record.id.as_str())
@@ -645,7 +665,7 @@ impl Pending {
         }
     }
 
-    fn poll(&mut self, successful_exit: bool) -> Result<bool> {
+    fn record(&mut self, successful_exit: bool) -> Result<Option<Record>> {
         let (harness, id) = match self {
             Self::New {
                 harness,
@@ -656,14 +676,14 @@ impl Pending {
                 record, evidence, ..
             } => {
                 if !successful_exit && !evidence.completed(record)? {
-                    return Ok(false);
+                    return Ok(None);
                 }
                 (record.harness.as_str(), record.id.as_str())
             }
-            _ => return Ok(false),
+            _ => return Ok(None),
         };
         let Some((_, title, updated)) = native(harness, id)? else {
-            return Ok(false);
+            return Ok(None);
         };
         let record = match self {
             Self::New {
@@ -695,6 +715,13 @@ impl Pending {
                 record.managed = true;
                 record
             }
+        };
+        Ok(Some(record))
+    }
+
+    fn poll(&mut self, successful_exit: bool) -> Result<bool> {
+        let Some(record) = self.record(successful_exit)? else {
+            return Ok(false);
         };
         save(&record)?;
         Ok(true)
@@ -809,6 +836,55 @@ fn run_paths() -> Result<Vec<PathBuf>> {
     Ok(paths)
 }
 
+pub fn preview_resume(harness: &str, cwd: &Path, id: Option<&str>) -> Result<Record> {
+    // Include recoverable selections in the picker without changing saved history.
+    let mut recovered = HashMap::new();
+    for run in run_paths()? {
+        if has_pending(&run)
+            && let Err(error) = preview_recovery(&run, harness, id, &mut recovered)
+        {
+            eprintln!(
+                "Could not read pending history in {}: {error:#}",
+                run.display()
+            );
+        }
+    }
+    let record = lookup_with_recovery(harness, cwd, id, &recovered)?;
+    let _lock = existing_lock(harness, &record.id)?;
+    guard_resume_inner(harness, &record.id, false)?;
+    Ok(record)
+}
+
+fn preview_recovery(
+    run: &Path,
+    harness: &str,
+    id: Option<&str>,
+    recovered: &mut HashMap<String, Record>,
+) -> Result<()> {
+    let Some(_lease) = crate::run_files::idle_lease(run)? else {
+        return Ok(());
+    };
+    let Some(mut pending) = Pending::read(run)? else {
+        return Ok(());
+    };
+    if pending.harness() != harness {
+        return Ok(());
+    }
+    let Some(pending_id) = pending.identify(run)? else {
+        return Ok(());
+    };
+    if id.is_some_and(|id| id != pending_id) {
+        return Ok(());
+    }
+    let Ok(_lock) = existing_lock(harness, pending_id) else {
+        return Ok(());
+    };
+    if let Some(record) = pending.record(false)? {
+        recovered.insert(record.id.clone(), record);
+    }
+    Ok(())
+}
+
 pub fn recover() -> Result<()> {
     for run in run_paths()? {
         if has_pending(&run)
@@ -842,6 +918,10 @@ fn recover_run(run: &Path) -> Result<()> {
 
 /// A live writer can outlast Kitrun even if it closes the inherited lock descriptor.
 pub fn guard_resume(harness: &str, id: &str) -> Result<()> {
+    guard_resume_inner(harness, id, true)
+}
+
+fn guard_resume_inner(harness: &str, id: &str, recover_idle: bool) -> Result<()> {
     for run in run_paths()? {
         let Some(mut pending) = Pending::read(&run)? else {
             continue;
@@ -854,7 +934,8 @@ pub fn guard_resume(harness: &str, id: &str) -> Result<()> {
             continue;
         }
         if let Some(_lease) = crate::run_files::idle_lease(&run)? {
-            if let Some(mut pending) = Pending::read(&run)?
+            if recover_idle
+                && let Some(mut pending) = Pending::read(&run)?
                 && pending.identify(&run)? == Some(id)
             {
                 pending.poll(false)?;
@@ -1079,6 +1160,14 @@ fn completed_event(harness: &str, id: &str, event: &Value) -> bool {
     }
 }
 
+fn existing_lock(harness: &str, id: &str) -> Result<Option<File>> {
+    match File::open(record_path(harness, id)?.with_extension("lock")) {
+        Ok(lock) => Ok(Some(try_lock(lock, harness, id)?)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
 pub fn lock(harness: &str, id: &str) -> Result<File> {
     let lock_path = record_path(harness, id)?.with_extension("lock");
     fs::create_dir_all(lock_path.parent().context("History lock has no parent")?)?;
@@ -1089,7 +1178,10 @@ pub fn lock(harness: &str, id: &str) -> Result<File> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    let lock = options.open(&lock_path)?;
+    try_lock(options.open(&lock_path)?, harness, id)
+}
+
+fn try_lock(lock: File, harness: &str, id: &str) -> Result<File> {
     lock.try_lock()
         .with_context(|| format!("Cannot lock {} conversation {} for resume", harness, id))?;
     Ok(lock)
@@ -1278,7 +1370,7 @@ mod tests {
         fs::write(history.join("broken.json"), b"{").unwrap();
         let root = worktree(&sub).unwrap();
         fs::remove_dir(&sub).unwrap();
-        let records = managed_records("grok", &root, &history, |ids| {
+        let records = managed_records("grok", &root, &history, &HashMap::new(), |ids| {
             let ids = ids.iter().copied().collect::<HashSet<_>>();
             assert_eq!(ids, HashSet::from(["older", "newer", "deleted"]));
             Ok(HashMap::from([
