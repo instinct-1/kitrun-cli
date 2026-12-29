@@ -115,3 +115,13 @@ Kitrun SHALL discover personal skills recursively under the configured skills ro
 - **THEN** Kitrun stops before launch and lists the conflicting paths.
 - **WHEN** a glob has no matching skill
 - **THEN** Kitrun stops before launch and reports the pattern.
+
+### Requirement: Recursive selectors across content types
+
+Kitrun SHALL support a complete `**` path segment for skills, hooks, and instructions. It SHALL match zero or more category directories. Kitrun SHALL discover hooks under the hook profile root and instructions under the instruction profile root. Instruction selectors SHALL use names without the Markdown extension. Each pattern SHALL expand in relative-path order. Kitrun SHALL apply each selected hook or instruction once, at its first occurrence.
+
+#### Scenario: Match profiles across category depths
+
+- **WHEN** the user supplies `-s 'skill:aws/**/rds*' -H 'hook:aws/**/rds*' -i 'instruction:aws/**/rds*'`
+- **THEN** each selector matches names starting with rds directly under aws and in its subdirectories.
+- **THEN** an unmatched selector or a matched hook that lacks the selected harness stops the launch.

@@ -2,9 +2,9 @@ mod adapters;
 mod admin;
 mod codex;
 mod config;
+mod content_index;
 mod history;
 mod model;
-mod skill_index;
 
 use anyhow::{Context, Result, bail};
 use clap::{Arg, ArgAction, Command as Cli, builder::OsStringValueParser};
@@ -75,8 +75,16 @@ fn cli() -> Cli {
                 's',
                 "Select skills, profiles, or quoted skill path globs",
             ),
-            ("hooks", 'H', "Select native hook profiles"),
-            ("instructions", 'i', "Add instruction profiles"),
+            (
+                "hooks",
+                'H',
+                "Select native hook profiles by name, path, or glob",
+            ),
+            (
+                "instructions",
+                'i',
+                "Add instruction profiles by name, path, or glob",
+            ),
         ] {
             launch = launch.arg(
                 Arg::new(id)

@@ -467,3 +467,11 @@ An independent verifier records the tested build, harness version, platform, obs
 - **Pass:** Each launch stops. The diagnostic identifies the conflicting paths or the unmatched pattern.
 - **Evidence:** evidence/categorized-skills/
 - **Scope:** session-content
+
+### Scenario: Match profiles across category depths
+
+- **Surface:** cli
+- **Drive:** Select skill, hook, and instruction profiles using aws/**/rds*. Include matches at three depths and other names. Repeat a selection already in standing instructions.
+- **Pass:** The preview and generated native configuration contain the expected matches once. An unsupported hook stops the launch.
+- **Evidence:** evidence/categorized-skills/
+- **Scope:** session-content

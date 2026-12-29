@@ -1,3 +1,4 @@
+use crate::content_index::{ContentIndex, ContentKind};
 use crate::model::{HARNESSES, Helper, Plan, Selection, Source};
 use anyhow::{Context, Result, anyhow, bail};
 use serde::Deserialize;
@@ -408,7 +409,7 @@ pub fn resolve(harness: &str, cwd: &Path, selection: &Selection) -> Result<Plan>
     let mut selected = BTreeMap::<String, Source>::new();
     let native_roots = native_skill_roots(harness)?;
     if let Some(ref choices) = chosen_skills {
-        let index = crate::skill_index::SkillIndex::discover(&skills_dir)?;
+        let index = ContentIndex::discover(&skills_dir, ContentKind::Skill)?;
         let mut expanded = Vec::new();
         for selector in names(choices) {
             let (kind, name) = if let Some(n) = selector.strip_prefix("skill:") {
@@ -550,49 +551,65 @@ pub fn resolve(harness: &str, cwd: &Path, selection: &Selection) -> Result<Plan>
     }
     let mut hooks = Vec::new();
     let mut seen = BTreeSet::new();
-    if let Some(choices) = &chosen_hooks {
-        for name in names(choices) {
-            valid_name(&name)?;
-            if !seen.insert(name.clone()) {
-                continue;
+    if let Some(choices) = &chosen_hooks
+        && !choices.is_empty()
+    {
+        let root = profiles_dir.join("hooks");
+        let index = ContentIndex::discover(&root, ContentKind::Hook)?;
+        for selector in names(choices) {
+            let matches = index
+                .resolve(&selector)
+                .with_context(|| format!("selecting hook {selector} for {harness}"))?;
+            if matches.is_empty() {
+                bail!("hook profile {selector} not found for {harness}");
             }
-            let path = profiles_dir.join("hooks").join(&name).join(harness);
-            if !path.is_dir() {
-                bail!(
-                    "hook profile {name} does not support {harness}: {}",
-                    path.display()
-                );
+            for name in matches {
+                if !seen.insert(name.clone()) {
+                    continue;
+                }
+                let path = root.join(name).join(harness);
+                if !path.is_dir() {
+                    bail!(
+                        "hook profile {name} does not support {harness}: {}",
+                        path.display()
+                    );
+                }
+                hooks.push(Source {
+                    name: name.clone(),
+                    path,
+                    origin: "profile".into(),
+                });
             }
-            hooks.push(Source {
-                name,
-                path,
-                origin: "profile".into(),
-            });
         }
     }
     let mut instructions = Vec::new();
     let mut seen = BTreeSet::new();
-    for (name, origin) in [
+    let mut selectors = [
         (&settings.standing_instructions, "standing"),
         (&hc.instructions, "harness-default"),
         (&selection.instructions, "selection"),
     ]
     .into_iter()
     .flat_map(|(values, origin)| names(values).into_iter().map(move |name| (name, origin)))
-    {
-        valid_name(&name)?;
-        if !seen.insert(name.clone()) {
-            continue;
+    .peekable();
+    if selectors.peek().is_some() {
+        let root = profiles_dir.join("instructions");
+        let index = ContentIndex::discover(&root, ContentKind::Instruction)?;
+        for (selector, origin) in selectors {
+            let matches = index.resolve(&selector)?;
+            if matches.is_empty() {
+                bail!("instruction {selector} not found under {}", root.display());
+            }
+            for name in matches {
+                if seen.insert(name.clone()) {
+                    instructions.push(Source {
+                        name: name.clone(),
+                        path: root.join(format!("{name}.md")),
+                        origin: origin.into(),
+                    });
+                }
+            }
         }
-        let path = profiles_dir.join("instructions").join(format!("{name}.md"));
-        if !path.is_file() {
-            bail!("instruction {name} not found: {}", path.display());
-        }
-        instructions.push(Source {
-            name,
-            path,
-            origin: origin.into(),
-        });
     }
     let effective = Selection {
         skills: chosen_skills,

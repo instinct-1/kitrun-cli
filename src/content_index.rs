@@ -7,15 +7,51 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// Relative paths to personal skills. Native and repository discovery remain harness-specific.
-#[derive(Default)]
-pub(crate) struct SkillIndex {
-    paths: BTreeSet<String>,
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum ContentKind {
+    Skill,
+    Hook,
+    Instruction,
 }
 
-impl SkillIndex {
-    pub fn discover(root: &Path) -> Result<Self> {
-        let mut index = Self::default();
+impl ContentKind {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Skill => "skill",
+            Self::Hook => "hook",
+            Self::Instruction => "instruction",
+        }
+    }
+
+    fn is_entry(self, path: &Path) -> bool {
+        match self {
+            Self::Skill => {
+                path.is_dir()
+                    && (path.join("SKILL.md").is_file()
+                        || HARNESSES
+                            .iter()
+                            .any(|variant| path.join(variant).join("SKILL.md").is_file()))
+            }
+            Self::Hook => {
+                path.is_dir() && HARNESSES.iter().any(|harness| path.join(harness).is_dir())
+            }
+            Self::Instruction => path.extension().is_some_and(|ext| ext == "md") && path.is_file(),
+        }
+    }
+}
+
+/// Selectable names relative to one configured content root, in expansion order.
+pub(crate) struct ContentIndex {
+    paths: BTreeSet<String>,
+    kind: ContentKind,
+}
+
+impl ContentIndex {
+    pub fn discover(root: &Path, kind: ContentKind) -> Result<Self> {
+        let mut index = Self {
+            paths: BTreeSet::new(),
+            kind,
+        };
         if root.is_dir() {
             index.visit(root, root, &mut BTreeSet::new())?;
         }
@@ -29,24 +65,24 @@ impl SkillIndex {
         }
         for entry in fs::read_dir(dir).with_context(|| format!("reading {}", dir.display()))? {
             let path = entry?.path();
-            if !path.is_dir()
-                || path
-                    .file_name()
-                    .is_some_and(|name| name.as_encoded_bytes().starts_with(b"."))
+            if path
+                .file_name()
+                .is_some_and(|name| name.as_encoded_bytes().starts_with(b"."))
             {
                 continue;
             }
-            if path.join("SKILL.md").is_file()
-                || HARNESSES
-                    .iter()
-                    .any(|variant| path.join(variant).join("SKILL.md").is_file())
-            {
+            if self.kind.is_entry(&path) {
                 let relative = path
                     .strip_prefix(root)?
                     .to_str()
-                    .context("skill path is not UTF-8")?;
-                self.paths.insert(relative.to_owned());
-            } else {
+                    .context("content path is not UTF-8")?;
+                let name = if self.kind == ContentKind::Instruction {
+                    relative.strip_suffix(".md").unwrap()
+                } else {
+                    relative
+                };
+                self.paths.insert(name.to_owned());
+            } else if path.is_dir() {
                 self.visit(root, &path, ancestors)?;
             }
         }
@@ -61,8 +97,11 @@ impl SkillIndex {
     }
 
     pub fn resolve(&self, selector: &str) -> Result<Vec<&String>> {
-        let explicit = selector.starts_with("skill:");
-        let text = selector.strip_prefix("skill:").unwrap_or(selector);
+        let kind = self.kind.label();
+        let stripped = selector
+            .strip_prefix(kind)
+            .and_then(|rest| rest.strip_prefix(':'));
+        let text = stripped.unwrap_or(selector);
         let pattern = text.strip_prefix("./").unwrap_or(text);
         let glob = pattern.contains(['*', '?', '[']);
         if pattern
@@ -70,15 +109,15 @@ impl SkillIndex {
             .any(|part| part.is_empty() || part == "." || part == "..")
             || pattern.contains('\\')
         {
-            bail!("invalid skill selector {selector:?}");
+            bail!("invalid {kind} selector {selector:?}");
         }
         let by_path = glob || text.contains('/');
-        if by_path && !explicit {
+        if by_path && self.kind == ContentKind::Skill && stripped.is_none() {
             bail!("use skill:{text} to select a skill path or pattern");
         }
         if glob {
             let matcher =
-                Pattern::new(pattern).with_context(|| format!("invalid skill glob {selector}"))?;
+                Pattern::new(pattern).with_context(|| format!("invalid {kind} glob {selector}"))?;
             let options = MatchOptions {
                 require_literal_separator: true,
                 ..MatchOptions::new()
@@ -89,7 +128,7 @@ impl SkillIndex {
                 .filter(|p| matcher.matches_with(p, options))
                 .collect();
             if hits.is_empty() {
-                bail!("no skills match {selector}");
+                bail!("no {kind} entries match {selector}");
             }
             return Ok(hits);
         }
@@ -97,7 +136,7 @@ impl SkillIndex {
             return Ok(vec![
                 self.paths
                     .get(pattern)
-                    .with_context(|| format!("skill path {selector} not found"))?,
+                    .with_context(|| format!("{kind} path {selector} not found"))?,
             ]);
         }
         let hits: Vec<_> = self.named(pattern).collect();
@@ -106,13 +145,16 @@ impl SkillIndex {
                 .iter()
                 .map(|p| {
                     if p.contains('/') {
-                        format!("skill:{p}")
+                        format!("{kind}:{p}")
                     } else {
-                        format!("skill:./{p}")
+                        format!("{kind}:./{p}")
                     }
                 })
                 .collect();
-            bail!("ambiguous skill {pattern}: choose {}", choices.join(" or "));
+            bail!(
+                "ambiguous {kind} {pattern}: choose {}",
+                choices.join(" or ")
+            );
         }
         Ok(hits)
     }

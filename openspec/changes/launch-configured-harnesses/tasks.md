@@ -38,3 +38,4 @@
 ## 5. Categorized skills
 
 - [x] 5.1 Discover categorized skills, resolve skill path patterns and verify profile expansion, variants, and collisions.
+- [x] 5.2 Apply recursive category selection to hooks and instructions. Verify globstar matching across all three content types.

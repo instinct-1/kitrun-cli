@@ -483,3 +483,85 @@ fn ambiguous_and_unmatched_category_selectors_fail_before_launch() {
             .ends_with("/aws/review")
     );
 }
+
+#[test]
+fn recursive_globs_match_zero_or_more_categories_for_all_content() {
+    let f = Fixture::new();
+    f.ok(&["init"]);
+    let profiles = f.dir.join(".config/kitrun/profiles");
+    for rel in [
+        "aws/rds-root",
+        "aws/db/rds-one",
+        "aws/db/pg/rds-two",
+        "aws/db/dynamo",
+        "other/rds-out",
+    ] {
+        let (dir, name) = rel.rsplit_once('/').unwrap();
+        f.skill(&format!(".config/kitrun/skills/{dir}"), name);
+        let hook = profiles.join("hooks").join(rel).join("codex");
+        fs::create_dir_all(&hook).unwrap();
+        fs::write(
+            hook.join("hooks.json"),
+            json!({"hooks":{"Stop":[{"hooks":[{"type":"command","command":rel}]}]}}).to_string(),
+        )
+        .unwrap();
+        let instr = profiles.join("instructions").join(dir);
+        fs::create_dir_all(&instr).unwrap();
+        fs::write(instr.join(format!("{name}.md")), rel).unwrap();
+    }
+    f.settings(json!({"skillsDir":"skills","profilesDir":"profiles","standingInstructions":["instruction:aws/rds-root"]}));
+    let args = [
+        "codex",
+        "-s",
+        "skill:aws/**/rds*",
+        "-H",
+        "hook:aws/**/rds*",
+        "-H",
+        "rds-root",
+        "-i",
+        "aws/**/rds*",
+    ];
+    let plan: Value = serde_json::from_str(&f.ok(&[&args[..], &["--dry-run"]].concat())).unwrap();
+    let names = |key: &str| {
+        plan[key]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["name"].as_str().unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(names("skills"), ["rds-one", "rds-root", "rds-two"]);
+    assert_eq!(
+        names("hooks"),
+        ["aws/db/pg/rds-two", "aws/db/rds-one", "aws/rds-root"]
+    );
+    assert_eq!(
+        names("instructions"),
+        ["aws/rds-root", "aws/db/pg/rds-two", "aws/db/rds-one"]
+    );
+    f.script(
+        "codex",
+        "#!/bin/sh\nprintf '%s' \"$CODEX_HOME\" > \"$HOME/last-run\"\n",
+    );
+    f.ok(&args);
+    let run = PathBuf::from(fs::read_to_string(f.dir.join("last-run")).unwrap());
+    let hooks: Value = serde_json::from_slice(&fs::read(run.join("hooks.json")).unwrap()).unwrap();
+    assert_eq!(hooks["hooks"]["Stop"].as_array().unwrap().len(), 3);
+    assert_eq!(
+        fs::read_to_string(run.join("AGENTS.md")).unwrap().trim(),
+        "aws/rds-root\n\naws/db/pg/rds-two\n\naws/db/rds-one"
+    );
+    fs::remove_file(f.dir.join("last-run")).unwrap();
+    fs::create_dir_all(profiles.join("hooks/aws/claude-only/claude")).unwrap();
+    let error = f.run(&["codex", "-H", "aws/*"]);
+    assert!(!error.status.success());
+    let message = String::from_utf8_lossy(&error.stderr);
+    assert!(message.contains("aws/claude-only") && message.contains("codex"));
+    for (flag, selector) in [
+        ("-H", "hook:aws/**/missing*"),
+        ("-i", "instruction:aws/**/missing*"),
+    ] {
+        assert!(!f.run(&["codex", flag, selector]).status.success());
+    }
+    assert!(!f.dir.join("last-run").exists());
+}

@@ -34,9 +34,13 @@ Kitrun discovers skills recursively under `skillsDir`. You can move a skill into
 kitrun codex -s 'skill:aws/*'               # direct skills in aws/
 kitrun codex -s 'skill:ui-ux/favorites/*'   # direct skills in ui-ux/favorites/
 kitrun codex -s 'skill:aws/db/rds*'         # names starting with rds in aws/db/
+kitrun codex -s 'skill:aws/**/rds*'         # rds-prefixed skills anywhere under aws/
+kitrun codex -H 'hook:aws/**/rds*' -i 'instruction:aws/**/rds*'
 ```
 
-Profiles accept the same selectors, for example `["skill:aws/db/rds*", "impeccable"]`. Overlapping selections load a skill once. A pattern with no matches stops the launch. A launch also stops if different selected paths supply the same native skill name.
+A complete `**` segment matches zero or more folders. Hook selectors resolve relative to `profilesDir/hooks/`. Instruction selectors resolve relative to `profilesDir/instructions/` and omit the `.md` suffix. The `hook:` and `instruction:` prefixes are optional on their respective flags. Each pattern expands in relative-path order, and the first occurrence determines registration or instruction order. A selected hook profile must support the requested harness.
+
+Skill profiles accept the same skill selectors, for example `["skill:aws/db/rds*", "impeccable"]`. Overlapping selections load a skill once. A pattern with no matches stops the launch. A launch also stops if different selected paths supply the same native skill name.
 
 A bare launch inherits native settings. A configured default or a launch selection replaces that category of personal skills or hooks. An empty default list clears the category. Standing instructions apply alongside additional instructions.
 
