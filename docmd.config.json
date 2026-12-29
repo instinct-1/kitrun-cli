@@ -1,0 +1,53 @@
+{
+  "title": "Kitrun",
+  "url": "https://instinct-1.github.io/kitrun-cli",
+  "base": "/kitrun-cli/",
+  "src": "docs",
+  "out": "site",
+  "template": "summer",
+  "theme": {
+    "palette": "lagoon",
+    "appearance": "system"
+  },
+  "logo": {
+    "light": "brand/logo-on-light.svg",
+    "dark": "brand/logo-on-dark.svg",
+    "alt": "Kitrun",
+    "height": "32px"
+  },
+  "favicon": "brand/favicon.svg",
+  "blog": {
+    "enabled": false
+  },
+  "navigation": [
+    {
+      "title": "Kitrun",
+      "path": "/"
+    },
+    {
+      "title": "Install and start",
+      "path": "/getting-started"
+    },
+    {
+      "title": "Skills, hooks and instructions",
+      "path": "/profiles"
+    },
+    {
+      "title": "Targets and credentials",
+      "path": "/targets"
+    },
+    {
+      "title": "Conversation history",
+      "path": "/sessions"
+    },
+    {
+      "title": "Command reference",
+      "path": "/commands"
+    }
+  ],
+  "plugins": {
+    "seo": {
+      "defaultImage": "brand/social-preview.png"
+    }
+  }
+}

@@ -2,6 +2,13 @@
   "name": "kitrun-cli",
   "private": true,
   "devDependencies": {
+    "@docmd/core": "0.11.2",
+    "@docmd/template-summer": "0.11.2",
     "@fission-ai/openspec": "2.4.2"
+  },
+  "scripts": {
+    "docs:check": "docmd validate",
+    "docs:build": "docmd build --strict",
+    "docs:dev": "docmd dev"
   }
 }
