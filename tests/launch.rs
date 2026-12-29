@@ -1882,3 +1882,124 @@ fn repository_shadows_all_same_folder_personal_skills_before_collision_check() {
         .success()
     );
 }
+
+#[test]
+fn installer_hidden_staging_is_invisible_and_publication_can_invalidate_selectors() {
+    let f = Fixture::new();
+    f.ok(&["init"]);
+    let profiles = f.dir.join(".config/kitrun/profiles");
+    f.skill(".config/kitrun/skills/work", "style");
+    let hook = profiles.join("hooks/work/style/codex");
+    fs::create_dir_all(&hook).unwrap();
+    fs::write(hook.join("hooks.json"), r#"{"hooks":{}}"#).unwrap();
+    fs::create_dir_all(profiles.join("instructions/work")).unwrap();
+    fs::write(profiles.join("instructions/work/style.md"), "original").unwrap();
+    fs::write(profiles.join("skills/default.jsonc"), r#"["style"]"#).unwrap();
+    f.settings(json!({"skillsDir":"skills","profilesDir":"profiles",
+        "standingInstructions":["style"],
+        "harnesses":{"codex":{"skills":["profile:default"],"hooks":["style"]}}}));
+    let before: Value = serde_json::from_str(&f.ok(&["codex", "--dry-run"])).unwrap();
+    let broad = [
+        "codex",
+        "-s",
+        "skill:work/*",
+        "-H",
+        "hook:work/*",
+        "-i",
+        "instruction:work/*",
+        "--dry-run",
+    ];
+    let before_glob: Value = serde_json::from_str(&f.ok(&broad)).unwrap();
+
+    f.skill(".config/kitrun/skills/work", ".staged");
+    let staged_hook = profiles.join("hooks/work/.staged/codex");
+    fs::create_dir_all(&staged_hook).unwrap();
+    fs::write(staged_hook.join("hooks.json"), r#"{"hooks":{}}"#).unwrap();
+    fs::write(profiles.join("instructions/work/.staged.md"), "staged").unwrap();
+    let paused: Value = serde_json::from_str(&f.ok(&broad)).unwrap();
+    assert_eq!(before_glob, paused);
+    let paused_default: Value = serde_json::from_str(&f.ok(&["codex", "--dry-run"])).unwrap();
+    assert_eq!(before, paused_default);
+
+    for (staged, published) in [
+        ("skills/work/.staged", "skills/work/new"),
+        ("profiles/hooks/work/.staged", "profiles/hooks/work/new"),
+        (
+            "profiles/instructions/work/.staged.md",
+            "profiles/instructions/work/new.md",
+        ),
+    ] {
+        fs::rename(
+            f.dir.join(".config/kitrun").join(staged),
+            f.dir.join(".config/kitrun").join(published),
+        )
+        .unwrap();
+    }
+    let after: Value = serde_json::from_str(&f.ok(&broad)).unwrap();
+    for key in ["skills", "hooks", "instructions"] {
+        assert_eq!(
+            after[key].as_array().unwrap().len(),
+            before_glob[key].as_array().unwrap().len() + 1,
+            "{key}"
+        );
+    }
+    // Each separate publication can break an existing configured bare selector.
+    for (root, destination) in [
+        ("skills/work", "skills/other/style"),
+        ("profiles/hooks/work", "profiles/hooks/other/style"),
+        (
+            "profiles/instructions/work",
+            "profiles/instructions/other/style.md",
+        ),
+    ] {
+        let base = f.dir.join(".config/kitrun");
+        let src = if root.starts_with("profiles/instructions") {
+            base.join(root).join("new.md")
+        } else {
+            base.join(root).join("new")
+        };
+        let dst = base.join(destination);
+        fs::create_dir_all(dst.parent().unwrap()).unwrap();
+        fs::rename(&src, &dst).unwrap();
+        let failed = f.run(&["codex", "--dry-run"]);
+        assert!(!failed.status.success());
+        assert!(String::from_utf8_lossy(&failed.stderr).contains("ambiguous"));
+        fs::rename(dst, src).unwrap();
+    }
+}
+
+#[test]
+fn installer_hook_default_changes_native_inheritance_to_selected_set() {
+    let f = Fixture::new();
+    f.ok(&["init"]);
+    let hook = f.dir.join(".config/kitrun/profiles/hooks/notify/codex");
+    fs::create_dir_all(&hook).unwrap();
+    fs::write(hook.join("hooks.json"), r#"{"hooks":{}}"#).unwrap();
+    f.settings(json!({"skillsDir":"skills","profilesDir":"profiles"}));
+    let before: Value = serde_json::from_str(&f.ok(&["codex", "--dry-run"])).unwrap();
+    assert_eq!(before["sources"]["hooks"], "native");
+    f.settings(json!({"skillsDir":"skills","profilesDir":"profiles",
+        "harnesses":{"codex":{"hooks":["hook:notify"]}}}));
+    let after: Value = serde_json::from_str(&f.ok(&["codex", "--dry-run"])).unwrap();
+    assert_eq!(after["sources"]["hooks"], "settings");
+    assert_eq!(after["hooks"][0]["name"], "notify");
+}
+
+#[test]
+fn installer_new_nested_skill_can_make_bare_profile_name_ambiguous() {
+    let f = Fixture::new();
+    f.ok(&["init"]);
+    f.skill(".config/kitrun/skills", "existing");
+    fs::write(
+        f.dir.join(".config/kitrun/profiles/skills/style.jsonc"),
+        r#"["existing"]"#,
+    )
+    .unwrap();
+    f.settings(json!({"skillsDir":"skills","profilesDir":"profiles",
+        "harnesses":{"codex":{"skills":["style"]}}}));
+    f.ok(&["codex", "--dry-run"]);
+    f.skill(".config/kitrun/skills/work", "style");
+    let failed = f.run(&["codex", "--dry-run"]);
+    assert!(!failed.status.success());
+    assert!(String::from_utf8_lossy(&failed.stderr).contains("ambiguous style"));
+}

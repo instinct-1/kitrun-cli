@@ -74,3 +74,26 @@ The installers SHALL let the user keep an existing destination, install under a 
 
 - **WHEN** installation stops after publishing approved content and before applying approved profile membership or standing activation
 - **THEN** a retry verifies the installed content and adds only the pending entry. Subsequent retries leave the content and activation entry in place. If a concurrent edit conflicts with the approved operation, the installer preserves it and asks the user to review the change.
+
+### Requirement: Installer discovery and selector impact
+
+Installers SHALL keep reviewed staging outside all live discovery paths on the destination filesystem. Before publication, they SHALL assess the proposed content and activation against existing standing selections, harness defaults, and saved skill profiles, including bare-name ambiguity and changed pattern expansion. Installers SHALL show changes, obtain approval for intended expansion or configuration changes, and stop if an existing configured selector would become ambiguous or fail.
+
+#### Scenario: Pause with a broad selector
+
+- **WHEN** an installation pauses for review with a valid staged entry and an existing selector matches the destination category
+- **THEN** the live preview is unchanged until publication, and any proposed change in selector expansion is shown for approval.
+
+#### Scenario: Install a duplicate leaf name
+
+- **WHEN** a proposed entry makes an existing configured bare selector ambiguous
+- **THEN** the installer shows the affected selection and offers qualification or another destination before publication.
+
+### Requirement: Hook default activation review
+
+Before setting a harness hook default, the hook installer SHALL show the existing and proposed full setting and its resolved effect. It SHALL explain that setting a list when the setting was unset replaces inherited personal hooks and obtain approval of the full resulting list.
+
+#### Scenario: Activate a default hook
+
+- **WHEN** a user requests default activation for a harness whose hooks setting is unset
+- **THEN** the installer presents the replacement of inherited personal hooks before approval and verifies the resulting bare preview after activation.

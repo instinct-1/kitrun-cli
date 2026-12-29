@@ -567,3 +567,19 @@ A native loopback run can prove the exact endpoint/model, marker, history or iso
 - **Pass:** Cleared categories follow current defaults across resumes. Repository skills return. Explicit flags take precedence.
 - **Evidence:** [Regression results](evidence/board-fixes.md)
 - **Scope:** harness-launch
+
+## guided-installation: Discovery and selector impact
+
+### Scenario: Pause with a broad selector and install a duplicate leaf name
+
+- **Surface:** cli and guided installer
+- **Drive:** In a disposable configuration, select broad skill, hook and instruction patterns and configure bare defaults and a saved skill profile. Pause each installer with valid staged content, then propose a new matching entry and separately a duplicate leaf in another category.
+- **Pass:** Live previews stay unchanged during the pause. Before publication, the installer shows changed pattern membership and each affected ambiguous selector, and offers qualification or renaming. After an approved safe publication, bare and explicit previews resolve as reviewed.
+- **Evidence:** Record native installer transcripts and before/after previews. Automated fixture coverage of resolver behavior alone does not prove the guided conversation.
+
+### Scenario: Activate a default hook
+
+- **Surface:** guided installer
+- **Drive:** In a disposable configuration with inherited personal hooks and no harness hook setting, request a default hook; inspect the proposed setting and effect before approval, then activate and preview.
+- **Pass:** The installer explains replacement of inherited personal hooks, obtains approval for the complete list, and the bare preview reflects it.
+- **Evidence:** Record a native installer transcript and before/after previews.
