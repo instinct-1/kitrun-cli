@@ -1,6 +1,13 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="logo.svg">
+  <img src="public/brand/logo-on-light.svg" width="96" height="96" alt="Kitrun logo">
+</picture>
+
 # Kitrun
 
 Kitrun launches Claude, Codex, Kimi, Grok, and OpenCode with the personal skills, hooks, instructions, and model you select. Each launch uses the installed harness and its native conversation history.
+
+Read the [documentation](https://instinct-1.github.io/kitrun-cli/) or download a [Linux or macOS release](https://github.com/instinct-1/kitrun-cli/releases).
 
 ## Build and initialize
 
@@ -92,3 +99,7 @@ Use `kitrun codex --resume` for the picker or pass the native thread ID to resum
 Codex reviews selected hook profiles through its native trust prompt on each launch. Kitrun creates a new hook file for each launch and does not carry selected-hook approvals forward.
 
 For file-backed MCP OAuth, Kitrun stages credentials in the private Codex home and merges changes into the native store when Codex exits. The next Kitrun launch recovers changes from an interrupted wrapper once its Codex process exits. Overlapping launches see the credentials available at startup. If they change the same entry, Kitrun keeps the first update saved to the native store and reports the conflict.
+
+## Build the documentation
+
+Edit the Markdown in `docs/`. Run `mise exec -- bun install --frozen-lockfile`, then `mise exec -- bun run docs:dev` for a local preview. The Documentation workflow validates the site, builds the Summer template and publishes the generated site to GitHub Pages on changes to its inputs on `main`.

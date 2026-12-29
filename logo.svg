@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
+  <defs>
+    <mask id="kr-mask-06c">
+      <rect x="0" y="0" width="64" height="64" fill="#fff"/>
+      <path d="M40.5 37.1 L46 40 L40.5 42.9 Z" fill="#000" stroke="#000" stroke-width="1" stroke-linejoin="round"/>
+    </mask>
+  </defs>
+  <path d="M16 9 H39.5 Q42 9 43.8 10.8 L54.2 21.2 Q56 23 56 25.5 V47 A8 8 0 0 1 48 55 H16 A8 8 0 0 1 8 47 V17 A8 8 0 0 1 16 9 Z" fill="none" stroke="#f0f6fc" stroke-width="4.2" stroke-linejoin="round"/>
+  <rect x="16.5" y="19.5" width="22" height="9" rx="4.5" fill="none" stroke="#f0f6fc" stroke-width="3"/>
+  <circle cx="21" cy="24" r="2.2" fill="#f0f6fc"/>
+  <rect x="15" y="34" width="34" height="12" rx="6" fill="#22C55E" mask="url(#kr-mask-06c)"/>
+</svg>

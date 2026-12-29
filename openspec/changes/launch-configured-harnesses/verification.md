@@ -583,7 +583,3 @@ A native loopback run can prove the exact endpoint/model, marker, history or iso
 - **Drive:** In a disposable configuration with inherited personal hooks and no harness hook setting, request a default hook; inspect the proposed setting and effect before approval, then activate and preview.
 - **Pass:** The installer explains replacement of inherited personal hooks, obtains approval for the complete list, and the bare preview reflects it.
 - **Evidence:** Record a native installer transcript and before/after previews.
-
-## Code review recheck
-
-The recheck records per-finding fixes, native observations, negative controls and remaining acceptance scope. The code review has a narrower scope than acceptance task 4.7. [Board dispositions](../../../docs/reviews/2026-12-29-kitrun-code-recheck.md)
