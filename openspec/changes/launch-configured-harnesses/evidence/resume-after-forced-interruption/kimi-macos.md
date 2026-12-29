@@ -12,3 +12,5 @@ macOS 27.3 arm64, Kimi Code 2.11.0, Kitrun debug candidate with production sourc
   "model": "exact-id"
 }
 ```
+
+On Kitrun `96f4b78`, the macOS loopback rerun observed picker selection of the original native ID, the prior prompt and reply, and the newly selected beta skill and hook after SIGKILL. [Rerun observations](../macos-96f4b78/README.md)

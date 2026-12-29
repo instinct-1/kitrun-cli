@@ -24,3 +24,5 @@ macOS 27.3 arm64, Claude Code 2.1.351, Kitrun debug candidate with production so
   }
 ]
 ```
+
+On Kitrun `96f4b78`, the macOS loopback rerun observed opposing skill markers and hooks during overlapping provider requests. B retained its previous reply and beta selection on resume after A exited. The persistent configuration checksums matched. [Rerun observations](../macos-96f4b78/README.md)

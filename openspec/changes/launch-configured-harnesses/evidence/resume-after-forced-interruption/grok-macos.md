@@ -17,3 +17,5 @@ A subsequent candidate refreshed the current skill metadata in Grok's
 launch-local system prompt. The verifier's same native picker scenario then
 completed. The resumed provider request had alpha=true (historical selection),
 beta=true (current selection), prior=true and first=true. The beta hook fired.
+
+On Kitrun `96f4b78`, the macOS loopback rerun observed picker selection of the original native ID, the prior prompt and reply, and the newly selected beta skill and hook after SIGKILL. [Rerun observations](../macos-96f4b78/README.md)

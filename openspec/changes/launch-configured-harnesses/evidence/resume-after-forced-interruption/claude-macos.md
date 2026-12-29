@@ -12,3 +12,5 @@ macOS 27.3 arm64, Claude Code 2.1.351, Kitrun debug candidate with production so
   "model": "claude-sonnet-4-6"
 }
 ```
+
+On Kitrun `96f4b78`, the macOS loopback rerun observed picker selection of the original native ID, the prior prompt and reply, and the newly selected beta skill and hook after SIGKILL. [Rerun observations](../macos-96f4b78/README.md)

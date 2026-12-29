@@ -4,7 +4,7 @@ Historical native versions are listed per harness below. macOS observations used
 
 For configured-machine and four-native-configuration checks, every pending cell requires an authorized ordinary native account, nonsecret identity comparison and before/after configuration checksums. The latter scenario reuses these four non-Codex rows only if the receipt includes all five markers from its acceptance plan.
 
-Linux comparisons without a per-run build pin used the `392abad`–`5e18314` range. See the [recovered records](linux-native/README.md) for provider observations and worktree, outside and adoption picker dumps. For historical macOS concurrency, the supplied passes report overlapping conversations, isolated hooks and survival. Capture the matching provider skill observations together on rerun.
+Linux comparisons without a per-run build pin used the `392abad`–`5e18314` range. See the [recovered records](linux-native/README.md) for provider observations and worktree, outside and adoption picker dumps. The macOS loopback reruns for Claude, Kimi, Grok and OpenCode record concurrent requests, opposing skill and hook selections, and picker recovery on Kitrun `96f4b78`. [Fixture observations](macos-96f4b78/README.md)
 
 ## First launch on a configured machine
 
@@ -21,10 +21,10 @@ Linux comparisons without a per-run build pin used the `392abad`–`5e18314` ran
 | Harness and historical version | macOS | Linux |
 | --- | --- | --- |
 | codex 0.180.0 | Observed pass. [Receipt](two-simultaneous-codex-sessions/codex-macos.md) | Partial. Skills/list and hook. [Receipt](linux-native/README.md) |
-| claude 2.1.351 | Reported pass. [Receipt](two-simultaneous-codex-sessions/claude-macos.md) | Partial. Opposing provider markers. [Receipt](linux-native/README.md) |
-| kimi 2.11.0 | Reported pass. [Receipt](two-simultaneous-codex-sessions/kimi-macos.md) | Partial. Opposing provider markers. [Receipt](linux-native/README.md) |
-| grok 1.0.112 | Reported pass. [Receipt](two-simultaneous-codex-sessions/grok-macos.md) | Pending |
-| opencode 2.6.7 | Reported pass. [Receipt](two-simultaneous-codex-sessions/opencode-macos.md) | Partial. Opposing markers and separate isolation run. [Receipt](linux-native/README.md) |
+| claude 2.1.351 | Observed pass on `96f4b78`. [Receipt](two-simultaneous-codex-sessions/claude-macos.md) | Partial. Opposing provider markers. [Receipt](linux-native/README.md) |
+| kimi 2.11.0 | Observed pass on `96f4b78`. [Receipt](two-simultaneous-codex-sessions/kimi-macos.md) | Partial. Opposing provider markers. [Receipt](linux-native/README.md) |
+| grok 1.0.112 | Observed pass on `96f4b78`. [Receipt](two-simultaneous-codex-sessions/grok-macos.md) | Pending |
+| opencode 2.6.7 | Observed pass on `96f4b78`. [Receipt](two-simultaneous-codex-sessions/opencode-macos.md) | Partial. Opposing markers and separate isolation run. [Receipt](linux-native/README.md) |
 
 ## Worktree and directory lookup
 
@@ -71,20 +71,20 @@ Linux comparisons without a per-run build pin used the `392abad`–`5e18314` ran
 | Harness and historical version | macOS | Linux |
 | --- | --- | --- |
 | codex 0.180.0 | Observed pass. [Receipt](resume-after-forced-interruption/codex-macos.md) | Partial. Exact-ID and prior reply. [Receipt](resume-after-forced-interruption/codex-linux.md) |
-| claude 2.1.351 | Observed pass. [Receipt](resume-after-forced-interruption/claude-macos.md) | Partial. Exact-ID and prior reply. [Receipt](resume-after-forced-interruption/claude-linux.md) |
-| kimi 2.11.0 | Observed pass. [Receipt](resume-after-forced-interruption/kimi-macos.md) | Partial. Exact-ID and prior reply. [Receipt](resume-after-forced-interruption/kimi-linux.md) |
-| grok 1.0.112 | Observed fail. Skill missing on tested build. [Receipt](resume-after-forced-interruption/grok-macos.md) | Partial. Exact-ID and prior reply. [Receipt](resume-after-forced-interruption/grok-linux.md) |
-| opencode 2.6.7 | Observed pass. [Receipt](resume-after-forced-interruption/opencode-macos.md) | Partial. Exact-ID and prior reply. [Receipt](resume-after-forced-interruption/opencode-linux.md) |
+| claude 2.1.351 | Observed pass on `96f4b78`. [Receipt](resume-after-forced-interruption/claude-macos.md) | Partial. Exact-ID and prior reply. [Receipt](resume-after-forced-interruption/claude-linux.md) |
+| kimi 2.11.0 | Observed pass on `96f4b78`. [Receipt](resume-after-forced-interruption/kimi-macos.md) | Partial. Exact-ID and prior reply. [Receipt](resume-after-forced-interruption/kimi-linux.md) |
+| grok 1.0.112 | Observed pass on `96f4b78`. [Receipt](resume-after-forced-interruption/grok-macos.md) | Partial. Exact-ID and prior reply. [Receipt](resume-after-forced-interruption/grok-linux.md) |
+| opencode 2.6.7 | Observed pass on `96f4b78`. [Receipt](resume-after-forced-interruption/opencode-macos.md) | Partial. Exact-ID and prior reply. [Receipt](resume-after-forced-interruption/opencode-linux.md) |
 
 ## Native harness matrix
 
 | Harness and historical version | macOS | Linux |
 | --- | --- | --- |
 | codex 0.180.0 | Partial. TUI and prompt observed during interruption test; exec evidence separate. [Receipt](resume-after-forced-interruption/codex-macos.md) | Partial. Native turn recorded; TUI native-command transcript absent. [Receipt](native-harness-matrix/codex-linux.md) |
-| claude 2.1.351 | Pending | Partial. Native TUI turn; command transcript incomplete. [Receipt](native-harness-matrix/claude-linux.md) |
-| kimi 2.11.0 | Pending | Partial. Native TUI turn; command transcript incomplete. [Receipt](native-harness-matrix/kimi-linux.md) |
-| grok 1.0.112 | Pending | Partial. Native TUI turn; command transcript incomplete. [Receipt](native-harness-matrix/grok-linux.md) |
-| opencode 2.6.7 | Pending | Partial. Native TUI turn; command transcript incomplete. [Receipt](native-harness-matrix/opencode-linux.md) |
+| claude 2.1.351 | Partial. Native prompt and Kitrun picker. [Receipt](macos-96f4b78/README.md) | Partial. Native TUI turn; command transcript incomplete. [Receipt](native-harness-matrix/claude-linux.md) |
+| kimi 2.11.0 | Partial. Native prompt and Kitrun picker. [Receipt](macos-96f4b78/README.md) | Partial. Native TUI turn; command transcript incomplete. [Receipt](native-harness-matrix/kimi-linux.md) |
+| grok 1.0.112 | Partial. Native prompt and Kitrun picker. [Receipt](macos-96f4b78/README.md) | Partial. Native TUI turn; command transcript incomplete. [Receipt](native-harness-matrix/grok-linux.md) |
+| opencode 2.6.7 | Partial. Native prompt and Kitrun picker. [Receipt](macos-96f4b78/README.md) | Partial. Native TUI turn; command transcript incomplete. [Receipt](native-harness-matrix/opencode-linux.md) |
 
 ## Use admin skills from each harness
 
