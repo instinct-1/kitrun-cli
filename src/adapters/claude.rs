@@ -1,10 +1,10 @@
 use super::{copy_skill, hooks, instructions};
-use crate::model::Plan;
+use crate::{config, model::Plan};
 use anyhow::{Context, Result, bail};
 use serde_json::{Map, Value, json};
 use std::{
     fs,
-    os::unix::fs::symlink,
+    os::unix::fs::{DirBuilderExt, symlink},
     path::{Path, PathBuf},
     process::Command,
 };
@@ -18,24 +18,14 @@ pub(super) fn prepare(
 ) -> Result<()> {
     let LaunchSettings {
         native,
-        isolate_user,
-        settings,
+        user_settings,
+        overlay,
         excluded,
     } = launch_settings(command, plan)?;
     let stage = run_dir.join("claude-content");
-    if isolate_user {
-        // Keep the real Claude home for keychain sign-in, session history, and
-        // policy. Reapply the user's settings, with only selected hooks removed.
-        command.args(["--setting-sources", "project,local"]);
-        let staged = stage.join(".claude");
-        for entry in ["CLAUDE.md", "rules", "agents", "commands"] {
-            if (entry != "commands" || plan.selection.skills.is_none())
-                && native.join(entry).exists()
-            {
-                fs::create_dir_all(&staged)?;
-                symlink(native.join(entry), staged.join(entry))?;
-            }
-        }
+    if let Some(settings) = &user_settings {
+        let home = run_dir.join("claude-home");
+        stage_user_home(command, plan, &native, &home, settings)?;
     }
     let plugin = run_dir.join("claude-plugin");
     for skill in &plan.skills {
@@ -51,7 +41,9 @@ pub(super) fn prepare(
             {
                 copy_skill(skill, &stage.join(".claude/skills"))?;
             }
-        } else if isolate_user {
+        } else if plan.selection.skills.is_some() {
+            copy_skill(skill, &run_dir.join("claude-home/skills"))?;
+        } else if user_settings.is_some() && !skill.path.starts_with(native.join("skills")) {
             copy_skill(skill, &stage.join(".claude/skills"))?;
         }
     }
@@ -67,9 +59,9 @@ pub(super) fn prepare(
         command.env("CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD", "1");
         command.arg("--add-dir").arg(&stage);
     }
-    if !settings.is_empty() {
+    if !overlay.is_empty() {
         let path = run_dir.join("claude-settings.json");
-        super::private_file(&path, &serde_json::to_vec(&settings)?)?;
+        super::private_file(&path, &serde_json::to_vec(&overlay)?)?;
         command.arg("--settings").arg(path);
     }
 
@@ -88,6 +80,67 @@ pub(super) fn prepare(
     Ok(())
 }
 
+fn stage_user_home(
+    command: &mut Command,
+    plan: &Plan,
+    native: &Path,
+    staged: &Path,
+    settings: &Map<String, Value>,
+) -> Result<()> {
+    fs::create_dir(staged)?;
+    super::private_file(
+        &staged.join("settings.json"),
+        &serde_json::to_vec(settings)?,
+    )?;
+
+    // Claude relocates global configuration, credentials and session state along
+    // with settings. Keep them backed by the ordinary native paths.
+    let global_config = if config::env_path("CLAUDE_CONFIG_DIR").is_some() {
+        native.join(".claude.json")
+    } else {
+        std::path::absolute(config::home()?)?.join(".claude.json")
+    };
+    let secure_storage = config::env_path("CLAUDE_SECURESTORAGE_CONFIG_DIR")
+        .map(std::path::absolute)
+        .transpose()?
+        .unwrap_or_else(|| native.to_owned());
+    for name in ["projects", "tasks", "file-history", "sessions", "backups"] {
+        let path = native.join(name);
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .recursive(true)
+            .create(&path)?;
+        symlink(path, staged.join(name))?;
+    }
+    symlink(global_config, staged.join(".claude.json"))?;
+    symlink(native.join("history.jsonl"), staged.join("history.jsonl"))?;
+    for entry in fs::read_dir(native)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if matches!(
+            name.to_str(),
+            Some(
+                ".claude.json"
+                    | "settings.json"
+                    | "history.jsonl"
+                    | "projects"
+                    | "tasks"
+                    | "file-history"
+                    | "sessions"
+                    | "backups"
+            )
+        ) || (plan.selection.skills.is_some()
+            && matches!(name.to_str(), Some("skills" | "commands")))
+        {
+            continue;
+        }
+        symlink(entry.path(), staged.join(name))?;
+    }
+    command.env("CLAUDE_CONFIG_DIR", staged);
+    command.env("CLAUDE_SECURESTORAGE_CONFIG_DIR", secure_storage);
+    Ok(())
+}
+
 pub(super) fn validate(plan: &Plan) -> Result<()> {
     launch_settings(&mut Command::new("claude"), plan)?;
     Ok(())
@@ -95,8 +148,8 @@ pub(super) fn validate(plan: &Plan) -> Result<()> {
 
 struct LaunchSettings {
     native: PathBuf,
-    isolate_user: bool,
-    settings: Map<String, Value>,
+    user_settings: Option<Map<String, Value>>,
+    overlay: Map<String, Value>,
     excluded: Vec<String>,
 }
 
@@ -138,50 +191,32 @@ fn launch_settings(command: &mut Command, plan: &Plan) -> Result<LaunchSettings>
         command.args(["--model", model]);
     }
 
-    let native = crate::config::claude_home()?;
+    let native = std::path::absolute(config::claude_home()?)?;
     let alternate = plan
         .base_config
         .as_ref()
         .is_some_and(|path| *path != native.join("settings.json"));
     let isolate_user = plan.selection.skills.is_some() || plan.manage_hooks || alternate;
-    let mut settings = Map::new();
-    if let Some(path) = &plan.base_config {
-        let base = crate::config::read_json(path)?;
-        if isolate_user {
-            settings = base;
-        }
-    }
+    let mut settings = plan
+        .base_config
+        .as_deref()
+        .map(config::read_json)
+        .transpose()?
+        .unwrap_or_default();
     if plan.manage_hooks {
-        // A content selection must never grant permission to run hooks.
-        // Omit inherited false so the generated high-priority overlay cannot
-        // re-enable hooks that a project or a managed policy disabled.
-        let base_disabled = plan
-            .base_config
-            .as_deref()
-            .map(|path| hooks_disabled(&settings, path))
-            .transpose()?
-            .unwrap_or(false);
-        if !base_disabled {
-            settings.remove("disableAllHooks");
-        }
         if !plan.hooks.is_empty() {
-            if base_disabled {
-                bail!(
-                    "Claude disableAllHooks in {} conflicts with the selected hook profiles",
-                    plan.base_config.as_deref().unwrap().display()
-                );
-            }
-            check_hook_settings(&plan.cwd)?;
+            check_hook_settings(&plan.cwd, plan.base_config.as_deref(), &settings)?;
         }
         settings.insert("hooks".into(), Value::Object(hooks(plan)?));
     }
 
+    let mut overlay = Map::new();
     if plan.provider.is_some() {
         // Claude's settings env block can override inherited process variables.
         // Put routing flags in the launch overlay as well, with managed priority
         // still controlled by Claude.
-        let overlay = settings.entry("env").or_insert_with(|| json!({}));
-        let overlay = overlay
+        let env = overlay.entry("env").or_insert_with(|| json!({}));
+        let env = env
             .as_object_mut()
             .context("claude settings env must be an object")?;
         for (key, value) in command.get_envs() {
@@ -191,7 +226,7 @@ fn launch_settings(command: &mut Command, plan: &Plan) -> Result<LaunchSettings>
                 || key == "CLOUD_ML_REGION")
                 && let Some(value) = value
             {
-                overlay.insert(key.into_owned(), json!(value.to_string_lossy()));
+                env.insert(key.into_owned(), json!(value.to_string_lossy()));
             }
         }
     }
@@ -202,9 +237,7 @@ fn launch_settings(command: &mut Command, plan: &Plan) -> Result<LaunchSettings>
         Vec::new()
     };
     if !excluded.is_empty() {
-        let overrides = settings
-            .entry("skillOverrides")
-            .or_insert_with(|| json!({}));
+        let overrides = overlay.entry("skillOverrides").or_insert_with(|| json!({}));
         let overrides = overrides
             .as_object_mut()
             .context("claude skillOverrides must be an object")?;
@@ -214,38 +247,62 @@ fn launch_settings(command: &mut Command, plan: &Plan) -> Result<LaunchSettings>
     }
     Ok(LaunchSettings {
         native,
-        isolate_user,
-        settings,
+        user_settings: isolate_user.then_some(settings),
+        overlay,
         excluded,
     })
 }
 
-fn hooks_disabled(settings: &Map<String, Value>, path: &Path) -> Result<bool> {
-    match settings.get("disableAllHooks") {
-        None => Ok(false),
-        Some(Value::Bool(value)) => Ok(*value),
-        Some(_) => bail!(
-            "Claude disableAllHooks in {} must be a boolean",
-            path.display()
-        ),
+fn hook_setting(settings: &Map<String, Value>, path: &Path, key: &str) -> Result<Option<bool>> {
+    match settings.get(key) {
+        None => Ok(None),
+        Some(Value::Bool(value)) => Ok(Some(*value)),
+        Some(_) => bail!("Claude {key} in {} must be a boolean", path.display()),
     }
 }
 
-fn check_hook_settings(cwd: &Path) -> Result<()> {
-    let root = crate::history::worktree(cwd)?;
-    let mut paths = Vec::new();
-    for directory in cwd.ancestors().take_while(|p| p.starts_with(&root)) {
-        for name in ["settings.json", "settings.local.json"] {
-            paths.push(directory.join(".claude").join(name));
-        }
-    }
+fn check_hook_settings(
+    cwd: &Path,
+    base: Option<&Path>,
+    settings: &Map<String, Value>,
+) -> Result<()> {
     #[cfg(target_os = "macos")]
     let managed = Path::new("/Library/Application Support/ClaudeCode");
     #[cfg(not(target_os = "macos"))]
     let managed = Path::new("/etc/claude-code");
-    paths.push(managed.join("managed-settings.json"));
+    check_hook_settings_with_policy(cwd, base, settings, managed)
+}
+
+fn check_hook_settings_with_policy(
+    cwd: &Path,
+    base: Option<&Path>,
+    settings: &Map<String, Value>,
+    managed: &Path,
+) -> Result<()> {
+    let mut disabled = None;
+    if let Some(path) = base {
+        set_hook_disable(&mut disabled, settings, path)?;
+    }
+
+    let root = crate::history::worktree(cwd)?;
+    let cwd = fs::canonicalize(cwd)?;
+    // Claude still reads a legacy local file from the starting directory.
+    // When both local files exist, the worktree-root setting wins.
+    let mut project = vec![
+        cwd.join(".claude/settings.json"),
+        cwd.join(".claude/settings.local.json"),
+    ];
+    if root != cwd {
+        project.push(root.join(".claude/settings.local.json"));
+    }
+    for path in project.into_iter().filter(|path| path.is_file()) {
+        set_hook_disable(&mut disabled, &config::read_json(&path)?, &path)?;
+    }
+
+    let mut paths = vec![managed.join("managed-settings.json")];
     let fragments = managed.join("managed-settings.d");
     if fragments.is_dir() {
+        let mut drop_ins = Vec::new();
         for entry in fs::read_dir(fragments)? {
             let path = entry?.path();
             if path.extension().is_some_and(|ext| ext == "json")
@@ -253,18 +310,42 @@ fn check_hook_settings(cwd: &Path) -> Result<()> {
                     .file_name()
                     .is_some_and(|n| n.as_encoded_bytes().starts_with(b"."))
             {
-                paths.push(path);
+                drop_ins.push(path);
             }
         }
+        drop_ins.sort();
+        paths.extend(drop_ins);
     }
-    for path in paths.into_iter().filter(|p| p.is_file()) {
-        let settings: Map<String, Value> = crate::config::read_json(&path)?;
-        if hooks_disabled(&settings, &path)? {
-            bail!(
-                "Claude disableAllHooks in {} conflicts with the selected hook profiles",
-                path.display()
-            );
+    let mut managed_only = None;
+    for path in paths.into_iter().filter(|path| path.is_file()) {
+        let policy = config::read_json(&path)?;
+        set_hook_disable(&mut disabled, &policy, &path)?;
+        if let Some(value) = hook_setting(&policy, &path, "allowManagedHooksOnly")? {
+            managed_only = value.then_some(path);
         }
+    }
+    if let Some(path) = disabled {
+        bail!(
+            "Claude disableAllHooks in {} conflicts with the selected hook profiles",
+            path.display()
+        );
+    }
+    if let Some(path) = managed_only {
+        bail!(
+            "Claude allowManagedHooksOnly in {} conflicts with the selected hook profiles",
+            path.display()
+        );
+    }
+    Ok(())
+}
+
+fn set_hook_disable(
+    disabled: &mut Option<PathBuf>,
+    settings: &Map<String, Value>,
+    path: &Path,
+) -> Result<()> {
+    if let Some(value) = hook_setting(settings, path, "disableAllHooks")? {
+        *disabled = value.then(|| path.to_path_buf());
     }
     Ok(())
 }
@@ -287,4 +368,42 @@ fn repository_skill_names(cwd: &Path) -> Result<Vec<String>> {
         }
     }
     Ok(names)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn managed_hook_policy_takes_priority_over_user_and_project_settings() {
+        let path = std::env::temp_dir().join(format!("kitrun-claude-{}", uuid::Uuid::new_v4()));
+        let project = path.join("repo");
+        let managed = path.join("policy");
+        let drop_ins = managed.join("managed-settings.d");
+        fs::create_dir_all(project.join(".claude")).unwrap();
+        fs::create_dir_all(&drop_ins).unwrap();
+        let base = path.join("settings.json");
+        let local = project.join(".claude/settings.local.json");
+        fs::write(&local, r#"{"disableAllHooks":true}"#).unwrap();
+        let policy = managed.join("managed-settings.json");
+        fs::write(&policy, r#"{"disableAllHooks":true}"#).unwrap();
+        let user = Map::new();
+        let check = || check_hook_settings_with_policy(&project, Some(&base), &user, &managed);
+        let error = check().unwrap_err().to_string();
+        assert!(error.contains(policy.to_str().unwrap()), "{error}");
+
+        fs::write(
+            drop_ins.join("10-enablement.json"),
+            r#"{"disableAllHooks":false}"#,
+        )
+        .unwrap();
+        check().unwrap();
+
+        let lock = drop_ins.join("20-managed-only.json");
+        fs::write(&lock, r#"{"allowManagedHooksOnly":true}"#).unwrap();
+        let error = check().unwrap_err().to_string();
+        assert!(error.contains("allowManagedHooksOnly"), "{error}");
+        assert!(error.contains(lock.to_str().unwrap()), "{error}");
+        fs::remove_dir_all(path).unwrap();
+    }
 }

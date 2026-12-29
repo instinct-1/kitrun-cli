@@ -836,7 +836,18 @@ fn claude_preserves_hook_disable_settings_and_rejects_conflicts() {
         r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"new"}]}]}}"#,
     )
     .unwrap();
-    f.script("claude", "#!/bin/sh\nwhile [ \"$#\" -gt 0 ]; do\n  if [ \"$1\" = --settings ]; then cat \"$2\"; exit; fi\n  shift\ndone\nexit 2\n");
+    f.script(
+        "claude",
+        r#"#!/bin/sh
+    [ "$CLAUDE_SECURESTORAGE_CONFIG_DIR" = "$HOME/.claude" ] || exit 2
+    [ -L "$CLAUDE_CONFIG_DIR/.claude.json" ] || exit 3
+    [ -L "$CLAUDE_CONFIG_DIR/projects" ] || exit 4
+    for arg do
+        case "$arg" in --settings|--setting-sources) exit 5 ;; esac
+    done
+    cat "$CLAUDE_CONFIG_DIR/settings.json"
+    "#,
+    );
     assert_rejected_before_staging(&f, &["claude", "-H", "marker"], "disableAllHooks");
     fs::write(&settings, r#"{"disableAllHooks":"true"}"#).unwrap();
     assert_rejected_before_staging(&f, &["claude", "-H", "marker"], "must be a boolean");
@@ -857,11 +868,54 @@ fn claude_preserves_hook_disable_settings_and_rejects_conflicts() {
         assert!(String::from_utf8_lossy(&output.stderr).contains("settings.local.json"));
     }
     let overlay: Value = serde_json::from_str(&f.ok(&["claude", "--hooks="])).unwrap();
-    assert!(overlay.get("disableAllHooks").is_none());
-    fs::remove_file(project).unwrap();
+    assert_eq!(overlay["disableAllHooks"], false);
+    fs::write(
+        &settings,
+        r#"{"disableAllHooks":true,"model":"personal-model"}"#,
+    )
+    .unwrap();
+    fs::write(
+        &project,
+        r#"{"disableAllHooks":false,"model":"local-model"}"#,
+    )
+    .unwrap();
     let overlay: Value = serde_json::from_str(&f.ok(&["claude", "-H", "marker"])).unwrap();
-    assert!(overlay.get("disableAllHooks").is_none());
+    assert_eq!(overlay["disableAllHooks"], true);
+    assert_eq!(overlay["model"], "personal-model");
     assert_eq!(overlay["hooks"]["Stop"][0]["hooks"][0]["command"], "new");
+}
+
+#[test]
+fn claude_skill_selection_keeps_personal_settings_at_the_user_tier() {
+    let f = Fixture::new();
+    f.ok(&["init"]);
+    f.skill(".claude/skills", "native");
+    let user = r#"{"model":"personal-model","disableAllHooks":false,"hooks":{"Stop":[]}}"#;
+    fs::write(f.dir.join(".claude/settings.json"), user).unwrap();
+    fs::create_dir_all(f.dir.join("repo/.claude")).unwrap();
+    let project = r#"{"model":"project-model","disableAllHooks":true}"#;
+    fs::write(f.dir.join("repo/.claude/settings.json"), project).unwrap();
+    f.script(
+        "claude",
+        r#"#!/bin/sh
+[ ! -e "$CLAUDE_CONFIG_DIR/skills/native/SKILL.md" ] || exit 2
+for arg do
+    case "$arg" in --settings|--setting-sources) exit 3 ;; esac
+done
+cat "$CLAUDE_CONFIG_DIR/settings.json"
+"#,
+    );
+    assert!(
+        f.run(&["claude", "--skills=", "--dry-run"])
+            .status
+            .success()
+    );
+    let staged: Value = serde_json::from_str(&f.ok(&["claude", "--skills="])).unwrap();
+    assert_eq!(staged, serde_json::from_str::<Value>(user).unwrap());
+    assert_eq!(
+        fs::read_to_string(f.dir.join("repo/.claude/settings.json")).unwrap(),
+        project
+    );
 }
 
 #[test]
