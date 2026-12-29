@@ -19,6 +19,7 @@ use std::{
     os::unix::process::ExitStatusExt,
     path::Path,
     process::{Command, ExitCode, Stdio},
+    sync::mpsc,
     time::Duration,
 };
 
@@ -301,45 +302,60 @@ fn run() -> Result<i32> {
     }
     command.args(native_args);
     credentials(&plan, &mut command)?;
+    let mut resume_monitor = record
+        .clone()
+        .map(|record| history::ResumeMonitor::begin(record, plan.selection))
+        .transpose()?;
     let mut child = command
         .spawn()
         .with_context(|| format!("Starting {harness} in {}", cwd.display()))?;
+    let (exited, status) = mpsc::sync_channel(1);
     let mut history_warning = None;
-    let status = loop {
-        if let Some(m) = monitor.as_mut() {
-            match m.poll() {
+    let status = std::thread::scope(|scope| -> Result<_> {
+        scope.spawn(move || {
+            let _ = exited.send(child.wait());
+        });
+        let mut delay = Duration::from_millis(100);
+        let mut poll = |successful_exit| {
+            if let Some(monitor) = monitor.as_mut() {
+                monitor.poll()
+            } else if let Some(monitor) = resume_monitor.as_mut() {
+                monitor.poll(successful_exit)
+            } else {
+                Ok(true)
+            }
+        };
+        loop {
+            match poll(false) {
                 Ok(true) => {
-                    monitor = None;
                     history_warning = None;
+                    break Ok(status.recv()??);
                 }
-                Ok(false) => {}
-                Err(e) => {
-                    history_warning = Some(e);
+                Ok(false) => history_warning = None,
+                Err(error) => history_warning = Some(error),
+            }
+            match status.recv_timeout(delay) {
+                Ok(result) => {
+                    let status = result?;
+                    match poll(status.success()) {
+                        Ok(true) => history_warning = None,
+                        Ok(false) if status.success() => {
+                            eprintln!("Kitrun did not observe an eligible native conversation.");
+                        }
+                        Ok(false) => {}
+                        Err(error) => history_warning = Some(error),
+                    }
+                    break Ok(status);
                 }
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    delay = (delay * 2).min(Duration::from_secs(2));
+                }
+                Err(error) => return Err(error.into()),
             }
         }
-        if let Some(s) = child.try_wait()? {
-            break s;
-        }
-        std::thread::sleep(Duration::from_millis(200));
-    };
-    if let Some(m) = monitor.as_mut() {
-        match m.poll() {
-            Ok(true) => history_warning = None,
-            Ok(false) if status.success() => {
-                eprintln!("Kitrun did not observe a new native conversation.")
-            }
-            Err(e) => history_warning = Some(e),
-            _ => {}
-        }
-    }
+    })?;
     if let Some(err) = history_warning {
         eprintln!("Could not record session metadata: {err:#}");
-    }
-    if status.success()
-        && let Some(r) = record
-    {
-        history::mark_success(r, plan.selection)?;
     }
     Ok(status
         .code()

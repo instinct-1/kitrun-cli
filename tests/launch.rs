@@ -696,3 +696,82 @@ fn assert_rejected_before_staging(f: &Fixture, args: &[&str], message: &str) {
     assert!(preview.stdout.is_empty());
     assert!(!f.dir.join(".local/state/kitrun/runs").exists());
 }
+
+#[test]
+fn interrupted_codex_resume_saves_only_after_a_new_turn_on_the_exact_thread() {
+    let f = Fixture::new();
+    f.ok(&["init"]);
+    let native = f.dir.join(".codex");
+    fs::create_dir_all(&native).unwrap();
+    let id = "00000000-0000-4000-9000-000000000099";
+    let other_id = "00000000-0000-4000-9000-000000000098";
+    let turn = r#"{"type":"event_msg","payload":{"type":"task_complete"}}"#;
+    for file in ["rollout.jsonl", "other.jsonl"] {
+        fs::write(native.join(file), format!("{turn}\n")).unwrap();
+    }
+    let repo = f.dir.join("repo");
+    let sql = format!(
+        "create table threads(id, cwd, title, updated_at, rollout_path, archived, model_provider);
+        insert into threads values('{id}', '{}', 'fixture title', 1, '{}', 0, 'fixture');
+        insert into threads values('{other_id}', '{}', 'other', 1, '{}', 0, 'fixture');",
+        repo.display(),
+        native.join("rollout.jsonl").display(),
+        repo.display(),
+        native.join("other.jsonl").display(),
+    );
+    assert!(
+        Command::new("sqlite3")
+            .arg(native.join("state_5.sqlite"))
+            .arg(sql)
+            .status()
+            .unwrap()
+            .success()
+    );
+    f.skill(".config/kitrun/skills", "saved");
+    f.skill(".config/kitrun/skills", "changed");
+    let history_path = |id: &str| {
+        let name: String = id.bytes().map(|byte| format!("{byte:02x}")).collect();
+        f.dir
+            .join(".local/state/kitrun/history/636f646578")
+            .join(format!("{name}.json"))
+    };
+    let wanted = history_path(id);
+    let other = history_path(other_id);
+    f.script(
+        "codex",
+        &format!(
+            "#!/bin/sh\nprintf '%s\\n' '{turn}' >> \"$HOME/.codex/other.jsonl\"\nkill -TERM $$\n"
+        ),
+    );
+    assert_eq!(
+        f.run(&["codex", "--resume", id, "-s", "saved"])
+            .status
+            .code(),
+        Some(143)
+    );
+    assert!(!wanted.exists());
+    assert!(!other.exists());
+
+    for skill in ["saved", "changed"] {
+        f.script(
+            "codex",
+            &format!(
+                "#!/bin/sh\n[ \"$3\" = '{id}' ] || exit 10\nprintf '%s\\n' '{turn}' >> \"$HOME/.codex/rollout.jsonl\"\n                 i=0\nwhile ! grep -q '\"{skill}\"' '{}' 2>/dev/null; do\n                 i=$((i + 1)); [ \"$i\" -lt 100 ] || exit 11; sleep 0.05\ndone\nkill -TERM $$\n",
+                wanted.display(),
+            ),
+        );
+        let output = f.run(&["codex", "--resume", id, "-s", skill]);
+        assert_eq!(
+            output.status.code(),
+            Some(143),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let record: Value = serde_json::from_reader(fs::File::open(&wanted).unwrap()).unwrap();
+        assert_eq!(record["id"], id);
+        assert_eq!(record["managed"], true);
+        assert_eq!(record["selection"]["skills"], json!([skill]));
+        assert!(record.get("title").is_none());
+        assert!(!other.exists());
+    }
+}

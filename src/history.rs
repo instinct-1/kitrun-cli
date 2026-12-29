@@ -1,5 +1,6 @@
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -21,7 +22,7 @@ pub struct Record {
     pub selection: Selection,
     #[serde(default)]
     pub managed: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing)]
     pub title: String,
     #[serde(default)]
     pub updated: u64,
@@ -86,15 +87,6 @@ pub fn save(record: &Record) -> Result<()> {
     }
     result
 }
-pub fn mark_success(mut record: Record, selection: Selection) -> Result<()> {
-    if record.scope.is_none() {
-        record.scope = worktree(&record.cwd).ok();
-    }
-    record.selection = selection;
-    record.managed = true;
-    record.updated = now();
-    save(&record)
-}
 pub fn worktree(cwd: &Path) -> Result<PathBuf> {
     let cwd = fs::canonicalize(cwd).with_context(|| format!("Cannot access {}", cwd.display()))?;
     let output = Command::new("git")
@@ -158,23 +150,31 @@ pub fn check_codex_provider(id: &str, target: &str, provider: &str) -> Result<()
     }
     Ok(())
 }
-fn find_jsonl(root: &Path, id: &str) -> Result<Option<PathBuf>> {
-    if !root.is_dir() {
-        return Ok(None);
+fn claude_transcripts(
+    root: &Path,
+    ids: &HashSet<&str>,
+    paths: &mut HashMap<String, PathBuf>,
+) -> Result<()> {
+    if !root.is_dir() || paths.len() == ids.len() {
+        return Ok(());
     }
     for entry in fs::read_dir(root)? {
         let entry = entry?;
-        let path = entry.path();
         if entry.file_type()?.is_dir() {
-            if let Some(p) = find_jsonl(&path, id)? {
-                return Ok(Some(p));
-            }
-        } else if path.file_name().and_then(|v| v.to_str()) == Some(&format!("{id}.jsonl")) {
-            return Ok(Some(path));
+            claude_transcripts(&entry.path(), ids, paths)?;
+        } else if let Some(file) = entry.file_name().to_str()
+            && let Some(id) = file.strip_suffix(".jsonl")
+            && ids.contains(id)
+        {
+            paths.entry(id.to_owned()).or_insert_with(|| entry.path());
+        }
+        if paths.len() == ids.len() {
+            break;
         }
     }
-    Ok(None)
+    Ok(())
 }
+
 fn modified_at(file: &File) -> Result<u64> {
     Ok(file
         .metadata()?
@@ -268,7 +268,7 @@ fn claude_summary(path: &Path) -> Result<Option<(PathBuf, String, u64)>> {
     Ok(cwd.map(|cwd| (cwd, custom_title.unwrap_or(title), updated)))
 }
 
-fn kimi_summary(id: &str) -> Result<Option<(PathBuf, String, u64)>> {
+fn kimi_state(id: &str) -> Result<Option<(PathBuf, Value)>> {
     if !id.starts_with("session_")
         || !id
             .bytes()
@@ -281,78 +281,139 @@ fn kimi_summary(id: &str) -> Result<Option<(PathBuf, String, u64)>> {
         return Ok(None);
     }
     for workspace in fs::read_dir(root)? {
-        let workspace = workspace?;
-        let path = workspace.path().join(id).join("state.json");
+        let path = workspace?.path().join(id).join("state.json");
         if !path.is_file() {
             continue;
         }
-        let data: Value = serde_json::from_reader(File::open(path)?)?;
-        if data["id"] == id
-            && data["archived"] != true
-            && let Some(cwd) = data["cwd"].as_str()
-        {
-            return Ok(Some((
-                cwd.into(),
-                data["title"].as_str().unwrap_or("").into(),
-                data["updatedAt"].as_u64().unwrap_or(0) / 1000,
-            )));
+        let data: Value = serde_json::from_reader(File::open(&path)?)?;
+        if data["id"] == id && data["archived"] != true {
+            return Ok(Some((path, data)));
         }
     }
     Ok(None)
 }
 
-fn native(harness: &str, id: &str) -> Result<Option<(PathBuf, String, u64)>> {
-    let home = home()?;
-    let rows = match harness {
-        "codex" => sqlite(
-            &codex_db()?,
-            &format!(
-                "select cwd, title, updated_at as updated, rollout_path from threads where id={} and archived=0 and rollout_path != ''",
-                sql(id)
-            ),
-        )?,
-        "grok" => return grok_summary(&grok_home()?.join("sessions"), id),
-        "opencode" => {
-            let root = env_path("XDG_DATA_HOME")
-                .unwrap_or(home.join(".local/share"))
-                .join("opencode");
-            let db = root.join(env_path("OPENCODE_DB").unwrap_or_else(|| "opencode.db".into()));
-            sqlite(
-                &db,
-                &format!(
-                    "select directory as cwd, title, time_updated / 1000 as updated from session_v2 where id={} and parent_id is null and time_archived is null",
-                    sql(id)
-                ),
-            )?
+type NativeSummary = (PathBuf, String, u64);
+
+fn opencode_db() -> Result<PathBuf> {
+    Ok(env_path("XDG_DATA_HOME")
+        .unwrap_or(home()?.join(".local/share"))
+        .join("opencode")
+        .join(env_path("OPENCODE_DB").unwrap_or_else(|| "opencode.db".into())))
+}
+
+fn codex_threads(db: &Path, filter: &str) -> Result<Vec<Value>> {
+    sqlite(
+        db,
+        &format!(
+            "select id, cwd, title, updated_at as updated, rollout_path from threads where id {filter} and archived=0 and rollout_path != ''"
+        ),
+    )
+}
+
+fn native_sessions(harness: &str, ids: &[&str]) -> Result<HashMap<String, NativeSummary>> {
+    let mut sessions = HashMap::new();
+    if ids.is_empty() {
+        return Ok(sessions);
+    }
+    match harness {
+        "codex" | "opencode" => {
+            let db = if harness == "codex" {
+                codex_db()?
+            } else {
+                opencode_db()?
+            };
+            sessions = sqlite_sessions(harness, &db, ids)?;
         }
-        "kimi" => return kimi_summary(id),
         "claude" => {
-            if Uuid::parse_str(id).is_err() {
-                return Ok(None);
+            let ids = ids
+                .iter()
+                .copied()
+                .filter(|id| Uuid::parse_str(id).is_ok())
+                .collect();
+            let mut paths = HashMap::new();
+            claude_transcripts(&claude_home()?.join("projects"), &ids, &mut paths)?;
+            for (id, path) in paths {
+                if let Some(summary) = claude_summary(&path)? {
+                    sessions.insert(id, summary);
+                }
             }
-            if let Some(path) = find_jsonl(&claude_home()?.join("projects"), id)? {
-                return claude_summary(&path);
+        }
+        "grok" => {
+            let root = grok_home()?.join("sessions");
+            for &id in ids {
+                if let Some(summary) = grok_summary(&root, id)? {
+                    sessions.insert(id.to_owned(), summary);
+                }
             }
-            return Ok(None);
+        }
+        "kimi" => {
+            for &id in ids {
+                if let Some((_, data)) = kimi_state(id)?
+                    && let Some(cwd) = data["cwd"].as_str()
+                {
+                    sessions.insert(
+                        id.to_owned(),
+                        (
+                            cwd.into(),
+                            data["title"].as_str().unwrap_or("").into(),
+                            data["updatedAt"].as_u64().unwrap_or(0) / 1000,
+                        ),
+                    );
+                }
+            }
         }
         _ => bail!("Unsupported harness {harness}"),
-    };
-    if harness == "codex"
-        && rows
-            .first()
-            .and_then(|v| v["rollout_path"].as_str())
-            .is_some_and(|p| !Path::new(p).is_file())
-    {
-        return Ok(None);
     }
-    Ok(rows.first().and_then(|v| {
-        Some((
-            PathBuf::from(v["cwd"].as_str()?),
-            v["title"].as_str().unwrap_or("").to_string(),
-            v["updated"].as_u64().unwrap_or(0),
-        ))
-    }))
+    Ok(sessions)
 }
+
+fn sqlite_sessions(
+    harness: &str,
+    db: &Path,
+    ids: &[&str],
+) -> Result<HashMap<String, NativeSummary>> {
+    let mut sessions = HashMap::new();
+    // Keep query arguments bounded on platforms with a per-argument size limit.
+    for batch in ids.chunks(256) {
+        let values = batch.iter().map(|id| sql(id)).collect::<Vec<_>>().join(",");
+        let rows = if harness == "codex" {
+            codex_threads(db, &format!("in ({values})"))?
+        } else {
+            sqlite(
+                db,
+                &format!(
+                    "select id, directory as cwd, title, time_updated / 1000 as updated from session_v2 where id in ({values}) and parent_id is null and time_archived is null"
+                ),
+            )?
+        };
+        for row in rows {
+            if harness == "codex"
+                && !row["rollout_path"]
+                    .as_str()
+                    .is_some_and(|p| Path::new(p).is_file())
+            {
+                continue;
+            }
+            if let (Some(id), Some(cwd)) = (row["id"].as_str(), row["cwd"].as_str()) {
+                sessions.insert(
+                    id.to_owned(),
+                    (
+                        cwd.into(),
+                        row["title"].as_str().unwrap_or("").into(),
+                        row["updated"].as_u64().unwrap_or(0),
+                    ),
+                );
+            }
+        }
+    }
+    Ok(sessions)
+}
+
+fn native(harness: &str, id: &str) -> Result<Option<NativeSummary>> {
+    Ok(native_sessions(harness, &[id])?.remove(id))
+}
+
 /// Verify the exact native ID before returning either a saved or adoptable record.
 pub fn lookup(harness: &str, cwd: &Path, id: Option<&str>) -> Result<Record> {
     if let Some(id) = id {
@@ -381,7 +442,7 @@ pub fn lookup(harness: &str, cwd: &Path, id: Option<&str>) -> Result<Record> {
     }
     let root = worktree(cwd)?;
     let dir = state_root()?.join("history").join(key(harness));
-    let records = managed_records(harness, &root, &dir, |id| native(harness, id))?;
+    let records = managed_records(harness, &root, &dir, |ids| native_sessions(harness, ids))?;
     if records.is_empty() {
         bail!("No managed {harness} conversations for {}", root.display());
     }
@@ -395,33 +456,61 @@ pub fn lookup(harness: &str, cwd: &Path, id: Option<&str>) -> Result<Record> {
                 .filter(|c| !c.is_control())
                 .take(120)
                 .collect::<String>(),
-            r.updated,
+            activity_date(r.updated),
             r.selection.target.as_deref().unwrap_or("default"),
             r.id
         );
     }
-    eprint!("Select a conversation [1-{}]: ", records.len());
-    io::stderr().flush()?;
-    let mut input = String::new();
-    io::stdin().read_line(&mut input)?;
-    let index: usize = input.trim().parse().context("Invalid selection")?;
-    records
-        .get(index.wrapping_sub(1))
-        .cloned()
-        .context("Invalid selection")
+    let index = pick(io::stdin().lock(), io::stderr().lock(), records.len())?;
+    Ok(records[index].clone())
 }
 
-fn record_scope(record: &Record) -> Option<PathBuf> {
-    record.scope.clone().or_else(|| worktree(&record.cwd).ok())
+fn activity_date(seconds: u64) -> String {
+    let Ok(seconds) = libc::time_t::try_from(seconds) else {
+        return "unknown".into();
+    };
+    let mut date = std::mem::MaybeUninit::uninit();
+    // gmtime_r initializes date when it returns a non-null pointer.
+    if seconds == 0 || unsafe { libc::gmtime_r(&seconds, date.as_mut_ptr()) }.is_null() {
+        return "unknown".into();
+    }
+    let date = unsafe { date.assume_init() };
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02} UTC",
+        i64::from(date.tm_year) + 1900,
+        date.tm_mon + 1,
+        date.tm_mday,
+        date.tm_hour,
+        date.tm_min
+    )
+}
+
+fn pick(mut input: impl BufRead, mut output: impl Write, count: usize) -> Result<usize> {
+    let mut line = String::new();
+    loop {
+        write!(output, "Select a conversation [1-{count}, q to cancel]: ")?;
+        output.flush()?;
+        if input.read_line(&mut line)? == 0 || matches!(line.trim(), "q" | "Q") {
+            bail!("Conversation selection canceled");
+        }
+        if let Ok(index) = line.trim().parse::<usize>()
+            && (1..=count).contains(&index)
+        {
+            return Ok(index - 1);
+        }
+        writeln!(output, "Enter a number from 1 to {count} or q to cancel.")?;
+        line.clear();
+    }
 }
 
 fn managed_records(
     harness: &str,
     root: &Path,
     dir: &Path,
-    mut session: impl FnMut(&str) -> Result<Option<(PathBuf, String, u64)>>,
+    sessions: impl FnOnce(&[&str]) -> Result<HashMap<String, NativeSummary>>,
 ) -> Result<Vec<Record>> {
     let mut records = Vec::new();
+    let mut legacy_scopes = HashMap::new();
     if dir.is_dir() {
         for entry in fs::read_dir(dir)? {
             let path = entry?.path();
@@ -431,19 +520,31 @@ fn managed_records(
             let record: Record = serde_json::from_reader(File::open(path)?)?;
             if !record.managed
                 || record.harness != harness
-                || record_scope(&record).as_deref() != Some(root)
+                || record.scope.as_deref().or_else(|| {
+                    legacy_scopes
+                        .entry(record.cwd.clone())
+                        .or_insert_with(|| worktree(&record.cwd).ok())
+                        .as_deref()
+                }) != Some(root)
             {
                 continue;
             }
-            if let Some((_, title, updated)) = session(&record.id)? {
-                records.push(Record {
-                    title,
-                    updated: updated.max(record.updated),
-                    ..record
-                });
-            }
+            records.push(record);
         }
     }
+    let ids = records
+        .iter()
+        .map(|record| record.id.as_str())
+        .collect::<Vec<_>>();
+    let eligible = sessions(&ids)?;
+    records.retain_mut(|record| {
+        let Some((_, title, updated)) = eligible.get(&record.id) else {
+            return false;
+        };
+        record.title.clone_from(title);
+        record.updated = record.updated.max(*updated);
+        true
+    });
     records.sort_by(|a, b| b.updated.cmp(&a.updated).then(a.id.cmp(&b.id)));
     Ok(records)
 }
@@ -566,9 +667,249 @@ impl Monitor {
     }
 }
 
+enum TurnEvidence {
+    Journal { path: PathBuf, offset: u64 },
+    OpenCode { db: PathBuf, sequence: Option<u64> },
+    Unavailable,
+}
+
+impl TurnEvidence {
+    fn capture(record: &Record) -> Result<Self> {
+        let id = &record.id;
+        let path = match record.harness.as_str() {
+            "codex" => codex_threads(&codex_db()?, &format!("= {}", sql(id)))?
+                .first()
+                .and_then(|v| v["rollout_path"].as_str())
+                .map(PathBuf::from),
+            "claude" => {
+                let mut paths = HashMap::new();
+                claude_transcripts(
+                    &claude_home()?.join("projects"),
+                    &HashSet::from([id.as_str()]),
+                    &mut paths,
+                )?;
+                paths.remove(id)
+            }
+            "grok" => grok_session_dir(&grok_home()?.join("sessions"), id)?
+                .map(|path| path.join("events.jsonl")),
+            "kimi" => kimi_state(id)?
+                .and_then(|(path, _)| Some(path.parent()?.join("agents/main/wire.jsonl"))),
+            "opencode" => {
+                let db = opencode_db()?;
+                let table = sqlite(
+                    &db,
+                    "select name from sqlite_master where type='table' and name='session_message'",
+                )?;
+                return if table.is_empty() {
+                    Ok(Self::Unavailable)
+                } else {
+                    let sequence = Self::opencode_sequence(&db, id)?;
+                    Ok(Self::OpenCode { db, sequence })
+                };
+            }
+            _ => None,
+        };
+        let Some(path) = path else {
+            return Ok(Self::Unavailable);
+        };
+        let offset = match fs::metadata(&path) {
+            Ok(metadata) => metadata.len(),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => 0,
+            Err(err) => return Err(err).with_context(|| format!("reading {}", path.display())),
+        };
+        Ok(Self::Journal { path, offset })
+    }
+
+    fn opencode_sequence(db: &Path, id: &str) -> Result<Option<u64>> {
+        let rows = sqlite(
+            db,
+            &format!(
+                "select max(seq) as seq from session_message where session_id={} and type='idle' and json_extract(data,'$.outcome')='succeeded'",
+                sql(id)
+            ),
+        )?;
+        Ok(rows.first().and_then(|row| row["seq"].as_u64()))
+    }
+
+    fn completed(&mut self, record: &Record) -> Result<bool> {
+        match self {
+            Self::Unavailable => Ok(false),
+            Self::OpenCode { db, sequence } => {
+                Ok(Self::opencode_sequence(db, &record.id)? > *sequence)
+            }
+            Self::Journal { path, offset } => {
+                let file = match File::open(&*path) {
+                    Ok(file) => file,
+                    Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(false),
+                    Err(err) => {
+                        return Err(err).with_context(|| format!("reading {}", path.display()));
+                    }
+                };
+                // Never count historical turns again if a native file is truncated.
+                if file.metadata()?.len() < *offset {
+                    *self = Self::Unavailable;
+                    return Ok(false);
+                }
+                let mut reader = BufReader::new(file);
+                reader.seek(SeekFrom::Start(*offset))?;
+                let mut line = Vec::new();
+                while reader.read_until(b'\n', &mut line)? > 0 {
+                    if !line.ends_with(b"\n") {
+                        break;
+                    }
+                    if let Ok(event) = serde_json::from_slice::<Value>(&line)
+                        && completed_event(&record.harness, &record.id, &event)
+                    {
+                        return Ok(true);
+                    }
+                    *offset += line.len() as u64;
+                    line.clear();
+                }
+                Ok(false)
+            }
+        }
+    }
+}
+
+fn completed_event(harness: &str, id: &str, event: &Value) -> bool {
+    match harness {
+        "codex" => event["type"] == "event_msg" && event["payload"]["type"] == "task_complete",
+        "claude" => {
+            event["type"] == "system"
+                && event["subtype"] == "turn_duration"
+                && event["sessionId"] == id
+                && event["isSidechain"] == false
+        }
+        "grok" => event["type"] == "turn_ended" && event["outcome"] == "completed",
+        "kimi" => event["type"] == "turn.ended" && event["reason"] == "completed",
+        _ => false,
+    }
+}
+
+pub struct ResumeMonitor {
+    record: Record,
+    selection: Selection,
+    evidence: TurnEvidence,
+    _lock: File,
+}
+
+impl ResumeMonitor {
+    pub fn begin(record: Record, selection: Selection) -> Result<Self> {
+        let lock_path = record_path(&record.harness, &record.id)?.with_extension("lock");
+        fs::create_dir_all(lock_path.parent().context("History lock has no parent")?)?;
+        let mut options = fs::OpenOptions::new();
+        options.read(true).write(true).create(true).truncate(false);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let lock = options.open(&lock_path)?;
+        lock.try_lock().with_context(|| {
+            format!(
+                "Cannot lock {} conversation {} for resume",
+                record.harness, record.id
+            )
+        })?;
+        // Older native formats can still use exit zero if their turn markers are unavailable.
+        let evidence = TurnEvidence::capture(&record).unwrap_or_else(|error| {
+            eprintln!("Could not monitor native turn completion: {error:#}");
+            TurnEvidence::Unavailable
+        });
+        Ok(Self {
+            record,
+            selection,
+            evidence,
+            _lock: lock,
+        })
+    }
+
+    pub fn poll(&mut self, successful_exit: bool) -> Result<bool> {
+        if (successful_exit || self.evidence.completed(&self.record)?)
+            && let Some((_, title, updated)) = native(&self.record.harness, &self.record.id)?
+        {
+            self.record.title = title;
+            self.record.updated = updated.max(now());
+            if self.record.scope.is_none() {
+                self.record.scope = worktree(&self.record.cwd).ok();
+            }
+            self.record.selection = self.selection.clone();
+            self.record.managed = true;
+            save(&self.record)?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn picker_retries_and_cancels() {
+        let mut output = Vec::new();
+        assert_eq!(pick(&b"bad\n0\n3\n2\n"[..], &mut output, 2).unwrap(), 1);
+        assert_eq!(
+            String::from_utf8(output)
+                .unwrap()
+                .matches("Enter a number")
+                .count(),
+            3
+        );
+        for input in [b"q\n".as_slice(), b"".as_slice()] {
+            assert!(
+                pick(input, io::sink(), 2)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("canceled")
+            );
+        }
+        assert_eq!(activity_date(1_767_225_600), "2026-01-01 00:00 UTC");
+        assert_eq!(activity_date(0), "unknown");
+    }
+
+    #[test]
+    fn batched_sqlite_lookup_preserves_large_history_eligibility() {
+        let root = std::env::temp_dir().join(format!("kitrun-test-{}", Uuid::new_v4()));
+        fs::create_dir(&root).unwrap();
+        let db = root.join("state.sqlite");
+        let rollout = root.join("rollout.jsonl");
+        fs::write(&rollout, "").unwrap();
+        let query = format!(
+            "create table threads(id text primary key, cwd, title, updated_at, rollout_path, archived);
+            with recursive ids(n) as (values(0) union all select n+1 from ids where n<1023)
+            insert into threads select printf('id-%d', n), {}, printf('title-%d', n), n,
+            case when n % 11 = 0 then 'missing' else {} end, n % 13 = 0 from ids;",
+            sql(root.to_str().unwrap()),
+            sql(rollout.to_str().unwrap())
+        );
+        assert!(
+            Command::new("sqlite3")
+                .arg(&db)
+                .arg(query)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let ids = (0..1100).map(|n| format!("id-{n}")).collect::<Vec<_>>();
+        let ids = ids.iter().map(String::as_str).collect::<Vec<_>>();
+        let start = std::time::Instant::now();
+        let sessions = sqlite_sessions("codex", &db, &ids).unwrap();
+        eprintln!(
+            "batched native lookup for {} IDs took {:?}",
+            ids.len(),
+            start.elapsed()
+        );
+        for (n, id) in ids.into_iter().enumerate() {
+            if n < 1024 && n % 11 != 0 && n % 13 != 0 {
+                assert_eq!(sessions[id], (root.clone(), format!("title-{n}"), n as u64));
+            } else {
+                assert!(!sessions.contains_key(id));
+            }
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn keys_and_sql_are_safe() {
         assert_ne!(key("../x"), key("x"));
@@ -683,14 +1024,13 @@ mod tests {
         }
         let root = worktree(&sub).unwrap();
         fs::remove_dir(&sub).unwrap();
-        let records = managed_records("grok", &root, &history, |id| {
-            let updated = match id {
-                "older" => 1,
-                "newer" => 2,
-                "deleted" => return Ok(None),
-                _ => panic!("unrelated ID queried: {id}"),
-            };
-            Ok(Some((repo.clone(), id.into(), updated)))
+        let records = managed_records("grok", &root, &history, |ids| {
+            let ids = ids.iter().copied().collect::<HashSet<_>>();
+            assert_eq!(ids, HashSet::from(["older", "newer", "deleted"]));
+            Ok(HashMap::from([
+                ("older".into(), (repo.clone(), "older".into(), 1)),
+                ("newer".into(), (repo.clone(), "newer".into(), 2)),
+            ]))
         })
         .unwrap();
         assert_eq!(
