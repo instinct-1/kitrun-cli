@@ -950,7 +950,7 @@ fn grok_preserves_configured_roots_by_scope_on_launch_and_resume() {
     f.skill("repo/absolute-skills", "on-disk-folder");
     fs::write(
         absolute.join("on-disk-folder/SKILL.md"),
-        "---\nname: absolute-alias\ndescription: custom name\n---\nTest",
+        "---\nname: Absolute_Alias\ndescription: custom name\n---\nTest",
     )
     .unwrap();
     f.skill("outside-skills", "personal");

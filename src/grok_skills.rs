@@ -104,12 +104,8 @@ pub(crate) fn discover(roots: &[Root], ignores: &[PathBuf]) -> Result<Vec<Source
                 let dir = path
                     .parent()
                     .context("Grok skill manifest has no directory")?;
-                let name = crate::admin::native_name(dir)?.unwrap_or_else(|| {
-                    dir.file_name()
-                        .unwrap_or_default()
-                        .to_string_lossy()
-                        .into_owned()
-                });
+                let folder = dir.file_name().unwrap_or_default().to_string_lossy();
+                let name = native_name(dir, &folder)?;
                 skills.push(Source {
                     name,
                     path: dir.to_path_buf(),
@@ -124,6 +120,21 @@ pub(crate) fn discover(roots: &[Root], ignores: &[PathBuf]) -> Result<Vec<Source
         }
     }
     Ok(skills)
+}
+
+pub(crate) fn native_name(dir: &Path, fallback: &str) -> Result<String> {
+    let name = crate::admin::native_name(dir)?
+        .map(|name| normalize_name(&name))
+        .filter(|name| !name.is_empty());
+    Ok(name.unwrap_or_else(|| normalize_name(fallback)))
+}
+
+fn normalize_name(name: &str) -> String {
+    name.split(|ch: char| !ch.is_ascii_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join("-")
+        .to_ascii_lowercase()
 }
 
 fn expand(raw: &str, cwd: &Path, home: &Path) -> PathBuf {

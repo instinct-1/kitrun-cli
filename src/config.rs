@@ -733,6 +733,13 @@ pub fn resolve(harness: &str, cwd: &Path, selection: &Selection) -> Result<Plan>
         }
     }
     if manage_skills {
+        let identity = |skill: &Source| {
+            if harness == "grok" && skill.origin != "built-in" {
+                crate::grok_skills::native_name(&skill.path, &skill.name)
+            } else {
+                skill_identity(skill)
+            }
+        };
         let mut repository = BTreeMap::new();
         let mut personal = BTreeMap::new();
         let mut directories = BTreeMap::new();
@@ -741,7 +748,7 @@ pub fn resolve(harness: &str, cwd: &Path, selection: &Selection) -> Result<Plan>
             .values()
             .filter(|skill| skill.origin == "repository")
         {
-            let identity = skill_identity(skill)?;
+            let identity = identity(skill)?;
             check_skill_conflict(&mut repository, identity, skill)?;
             check_skill_conflict(&mut directories, skill.name.clone(), skill)?;
         }
@@ -749,7 +756,7 @@ pub fn resolve(harness: &str, cwd: &Path, selection: &Selection) -> Result<Plan>
             .iter()
             .filter(|(_, skill)| skill.origin != "repository")
         {
-            let identity = skill_identity(skill)?;
+            let identity = identity(skill)?;
             if repository.contains_key(&identity) {
                 shadowed.push(key.clone());
                 continue;
