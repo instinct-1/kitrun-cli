@@ -161,13 +161,15 @@ fn run() -> Result<i32> {
         bail!("Kitrun is not configured. Run 'kitrun init' first.");
     }
     let cwd = env::current_dir()?;
+    history::recover()?;
     let (record, resume_lock) = if opts.contains_id("resume") {
         let selected = history::lookup(
             harness,
             &cwd,
             opts.get_one::<String>("resume").map(String::as_str),
         )?;
-        let lock = history::ResumeMonitor::lock(harness, &selected.id)?;
+        let lock = history::lock(harness, &selected.id)?;
+        history::guard_resume(harness, &selected.id)?;
         let record = history::lookup(harness, &cwd, Some(&selected.id))?;
         (Some(record), Some(lock))
     } else {
@@ -270,7 +272,12 @@ fn run() -> Result<i32> {
     let run = run_files.path();
     admin::stage(&mut plan, run)?;
     let mut monitor = if record.is_none() {
-        Some(history::begin(harness, cwd, plan.selection.clone(), run)?)
+        Some(history::Monitor::new(
+            harness,
+            cwd,
+            plan.selection.clone(),
+            run,
+        )?)
     } else {
         None
     };
@@ -323,7 +330,7 @@ fn run() -> Result<i32> {
             &plan,
             run,
             resume,
-            monitor.as_ref().and_then(|m| m.id.as_deref()),
+            monitor.as_ref().and_then(history::Monitor::new_id),
         )?;
     }
     let unmanaged_grok_leader = harness == "grok"
@@ -334,37 +341,46 @@ fn run() -> Result<i32> {
         });
     command.args(native_args);
     credentials(&plan, &mut command)?;
-    let mut resume_monitor = record
-        .clone()
-        .map(|record| {
-            // A cleared selector stays inherited on later resumes. The resolved
-            // plan also contains today's defaults, which would freeze them.
-            let mut saved = if record.managed {
-                selection.clone()
-            } else {
-                plan.selection.clone()
-            };
-            if !record.managed {
-                for category in &resets {
-                    match *category {
-                        "skills" => saved.skills = selection.skills.clone(),
-                        "hooks" => saved.hooks = selection.hooks.clone(),
-                        "instructions" => saved.instructions = selection.instructions.clone(),
-                        "repo-skills" => saved.ignore_repo_skills = selection.ignore_repo_skills,
-                        "target" => saved.target = selection.target.clone(),
-                        "model" => saved.model = selection.model.clone(),
-                        _ => unreachable!(),
-                    }
+    if let Some(record) = record.clone() {
+        // A cleared selector stays inherited on later resumes. The resolved
+        // plan also contains today's defaults, which would freeze them.
+        let mut saved = if record.managed {
+            selection.clone()
+        } else {
+            plan.selection.clone()
+        };
+        if !record.managed {
+            for category in &resets {
+                match *category {
+                    "skills" => saved.skills = selection.skills.clone(),
+                    "hooks" => saved.hooks = selection.hooks.clone(),
+                    "instructions" => saved.instructions = selection.instructions.clone(),
+                    "repo-skills" => saved.ignore_repo_skills = selection.ignore_repo_skills,
+                    "target" => saved.target = selection.target.clone(),
+                    "model" => saved.model = selection.model.clone(),
+                    _ => unreachable!(),
                 }
             }
-            history::ResumeMonitor::begin(record, saved, resume_lock.expect("resume lock"))
-        })
-        .transpose()?;
-    run_files.attach(&mut command, unmanaged_grok_leader)?;
+        }
+        monitor = Some(history::Monitor::resume(
+            record,
+            saved,
+            resume_lock.expect("resume lock"),
+            run,
+        ));
+    }
+    let mut monitor = monitor.expect("history monitor");
+    monitor.stage()?;
+    if let Err(error) = run_files.attach(&mut command, unmanaged_grok_leader) {
+        run_files.spawn_failed();
+        monitor.finish();
+        return Err(error);
+    }
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(error) => {
             run_files.spawn_failed();
+            monitor.finish();
             return Err(error).with_context(|| format!("Starting {harness} in {}", cwd.display()));
         }
     };
@@ -376,17 +392,8 @@ fn run() -> Result<i32> {
             let _ = exited.send(child.wait());
         });
         let mut delay = Duration::from_millis(100);
-        let mut poll = |successful_exit| {
-            if let Some(monitor) = monitor.as_mut() {
-                monitor.poll()
-            } else if let Some(monitor) = resume_monitor.as_mut() {
-                monitor.poll(successful_exit)
-            } else {
-                Ok(true)
-            }
-        };
         loop {
-            match poll(false) {
+            match monitor.poll(false) {
                 Ok(true) => {
                     history_warning = None;
                     break Ok(status.recv()??);
@@ -397,7 +404,7 @@ fn run() -> Result<i32> {
             match status.recv_timeout(delay) {
                 Ok(result) => {
                     let status = result?;
-                    match poll(status.success()) {
+                    match monitor.poll(status.success()) {
                         Ok(true) => history_warning = None,
                         Ok(false) if status.success() => {
                             eprintln!("Kitrun did not observe an eligible native conversation.");
@@ -417,6 +424,8 @@ fn run() -> Result<i32> {
     run_files.child_exited();
     if let Some(err) = history_warning {
         eprintln!("Could not record session metadata: {err:#}");
+    } else {
+        monitor.finish();
     }
     Ok(status
         .code()

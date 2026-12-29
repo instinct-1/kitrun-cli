@@ -120,14 +120,25 @@ fn clean_if_idle(path: &Path) {
     }
 }
 
+pub(crate) fn idle_lease(path: &Path) -> io::Result<Option<File>> {
+    let lease = match File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    if lease.try_lock().is_err() || child_may_be_alive(path)? {
+        return Ok(None);
+    }
+    Ok(Some(lease))
+}
+
 fn cleanup(path: &Path) -> io::Result<()> {
     fs::symlink_metadata(path.join(OWNER))?;
-    let lease = File::open(path)?;
-    if lease.try_lock().is_err() {
+    let Some(_lease) = idle_lease(path)? else {
         return Ok(());
-    }
+    };
     let owner = fs::read_to_string(path.join(OWNER))?;
-    if !crate::model::HARNESSES.contains(&owner.as_str()) || child_may_be_alive(path)? {
+    if !crate::model::HARNESSES.contains(&owner.as_str()) || crate::history::has_pending(path) {
         return Ok(());
     }
     // Grok may use a detached leader and a shared daemon. A socket entry is

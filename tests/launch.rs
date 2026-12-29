@@ -1342,6 +1342,7 @@ fn bundled_admin_rejects_yaml_aliases_in_selected_and_native_skills() {
     }
 }
 
+<<<<<<< HEAD
 #[test]
 fn codex_relocates_typed_paths_and_replaces_inline_hooks() {
     let f = Fixture::new();
@@ -1400,5 +1401,166 @@ fn codex_rejects_legacy_profile_in_preview_and_launch() {
         let output = f.run(args);
         assert!(!output.status.success());
         assert!(String::from_utf8_lossy(&output.stderr).contains("legacy profile"));
+=======
+fn wait_until(path: &Path, ready: impl Fn() -> bool) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !ready() {
+        assert!(std::time::Instant::now() < deadline, "{}", path.display());
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn orphaned_resume_reconciles_only_a_new_turn_from_its_own_launch() {
+    for (milestone, before_kill) in [(false, false), (true, false), (true, true)] {
+        let f = Fixture::new();
+        f.ok(&["init"]);
+        f.skill(".config/kitrun/skills", "orphaned");
+        let native = f.dir.join(".codex");
+        fs::create_dir(&native).unwrap();
+        let id = "00000000-0000-4000-9000-000000000097";
+        let turn = r#"{"type":"event_msg","payload":{"type":"task_complete"}}"#;
+        let rollout = native.join("rollout.jsonl");
+        fs::write(&rollout, format!("{turn}\n")).unwrap();
+        assert!(
+            Command::new("sqlite3")
+                .arg(native.join("state_5.sqlite"))
+                .arg(format!(
+                    "create table threads(id, cwd, title, updated_at, rollout_path, archived, model_provider);
+                    insert into threads values('{id}', '{}', 'fixture', 1, '{}', 0, 'fixture');",
+                    f.dir.join("repo").display(),
+                    rollout.display(),
+                ))
+                .status()
+                .unwrap()
+                .success()
+        );
+        f.script(
+            "codex",
+            &format!(
+                r#"#!/bin/sh
+for fd in 3 4 5 6 7 8 9; do eval "exec $fd>&-"; done
+printf '%s' "$CODEX_HOME" > "$HOME/.orphan-run"
+mv "$HOME/.orphan-run" "$HOME/orphan-run"
+while [ -d "$HOME" ] && [ ! -f "$HOME/write-turn" ]; do sleep 0.02; done
+if [ '{milestone}' = true ]; then
+    printf '%s\n' '{turn}' >> "$HOME/.codex/rollout.jsonl"
+fi
+touch "$HOME/turn-written"
+while [ -d "$HOME" ] && [ ! -f "$HOME/exit-native" ]; do sleep 0.02; done
+exit 7
+"#
+            ),
+        );
+        let mut wrapper = f
+            .command("repo", &["codex", "--resume", id, "-s", "orphaned"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let marker = f.dir.join("orphan-run");
+        wait_until(&marker, || marker.is_file());
+        let run = PathBuf::from(fs::read_to_string(&marker).unwrap());
+        if before_kill {
+            assert_eq!(
+                unsafe { libc::kill(wrapper.id() as libc::pid_t, libc::SIGSTOP) },
+                0
+            );
+            fs::write(f.dir.join("write-turn"), "").unwrap();
+            let written = f.dir.join("turn-written");
+            wait_until(&written, || written.is_file());
+        }
+        wrapper.kill().unwrap();
+        wrapper.wait().unwrap();
+        let blocked = f.run(&["codex", "--resume", id, "--dry-run"]);
+        assert!(!blocked.status.success());
+        assert!(String::from_utf8_lossy(&blocked.stderr).contains("still active"));
+        f.script("kimi", "#!/bin/sh\nexit 0\n");
+        f.ok(&["kimi"]);
+        assert!(run.join("config.toml").is_file());
+        if !before_kill {
+            fs::write(f.dir.join("write-turn"), "").unwrap();
+        }
+        fs::write(f.dir.join("exit-native"), "").unwrap();
+        wait_until(&run, || {
+            f.ok(&["kimi"]);
+            !run.exists()
+        });
+        let preview = f.ok(&["codex", "--resume", id, "--dry-run"]);
+        assert_eq!(preview.contains("orphaned"), milestone, "{preview}");
+    }
+}
+
+#[test]
+fn orphaned_new_codex_session_owns_its_observed_id_until_native_exit() {
+    for observed in [false, true] {
+        let f = Fixture::new();
+        f.ok(&["init"]);
+        f.skill(".config/kitrun/skills", "original");
+        let native = f.dir.join(".codex");
+        fs::create_dir(&native).unwrap();
+        let id = "00000000-0000-4000-9000-000000000096";
+        let id_key: String = id.bytes().map(|byte| format!("{byte:02x}")).collect();
+        let record = f
+            .dir
+            .join(".local/state/kitrun/history/636f646578")
+            .join(format!("{id_key}.json"));
+        f.script(
+            "codex",
+            &format!(
+                r#"#!/bin/sh
+for fd in 3 4 5 6 7 8 9; do eval "exec $fd>&-"; done
+printf '%s' "$CODEX_HOME" > "$HOME/.orphan-run"
+mv "$HOME/.orphan-run" "$HOME/orphan-run"
+while [ -d "$HOME" ] && [ ! -f "$HOME/create-session" ]; do sleep 0.02; done
+mkdir -p "$CODEX_HOME/sessions"
+rollout="$CODEX_HOME/sessions/rollout-2026-12-29T00-00-00-{id}.jsonl"
+printf '%s\n' '{{"type":"session_meta","payload":{{"id":"{id}"}}}}' > "$rollout"
+sqlite3 "$CODEX_SQLITE_HOME/state_5.sqlite" "create table threads(id, cwd, title, updated_at, rollout_path, archived, model_provider);
+    insert into threads values('{id}', '$PWD', 'fixture', 1, '$rollout', 0, 'fixture');"
+touch "$HOME/session-created"
+while [ -d "$HOME" ] && [ ! -f "$HOME/exit-native" ]; do sleep 0.02; done
+exit 7
+"#
+            ),
+        );
+        let mut wrapper = f
+            .command("repo", &["codex", "-s", "original"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let marker = f.dir.join("orphan-run");
+        wait_until(&marker, || marker.is_file());
+        let run = PathBuf::from(fs::read_to_string(&marker).unwrap());
+        if observed {
+            fs::write(f.dir.join("create-session"), "").unwrap();
+            wait_until(&record, || record.is_file());
+            let blocked = f.run(&["codex", "--resume", id, "--dry-run"]);
+            assert!(!blocked.status.success());
+            assert!(String::from_utf8_lossy(&blocked.stderr).contains("Cannot lock"));
+        }
+        wrapper.kill().unwrap();
+        wrapper.wait().unwrap();
+        if !observed {
+            fs::write(f.dir.join("create-session"), "").unwrap();
+        }
+        let created = f.dir.join("session-created");
+        wait_until(&created, || created.is_file());
+        let blocked = f.run(&["codex", "--resume", id, "--dry-run"]);
+        assert!(!blocked.status.success());
+        assert!(String::from_utf8_lossy(&blocked.stderr).contains("still active"));
+        f.script("kimi", "#!/bin/sh\nexit 0\n");
+        f.ok(&["kimi"]);
+        assert!(run.join("config.toml").is_file());
+        fs::write(f.dir.join("exit-native"), "").unwrap();
+        wait_until(&run, || {
+            f.ok(&["kimi"]);
+            !run.join("config.toml").exists()
+        });
+        let preview = f.ok(&["codex", "--resume", id, "--dry-run"]);
+        assert!(preview.contains("original"), "{preview}");
+        assert!(run.join("sessions").is_dir());
+>>>>>>> 569f7f9 (fix(history): preserve conversation ownership across launcher death)
     }
 }

@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Seek, SeekFrom, Write};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -50,7 +51,10 @@ fn now() -> u64 {
 }
 /// Record only after a new session exists, or after an adopted resume succeeds.
 pub fn save(record: &Record) -> Result<()> {
-    let path = record_path(&record.harness, &record.id)?;
+    write_json(&record_path(&record.harness, &record.id)?, record)
+}
+
+fn write_json(path: &Path, value: &impl Serialize) -> Result<()> {
     let dir = path.parent().unwrap();
     fs::create_dir_all(dir)?;
     let tmp = dir.join(format!(".{}.tmp", Uuid::new_v4()));
@@ -63,10 +67,10 @@ pub fn save(record: &Record) -> Result<()> {
             options.mode(0o600);
         }
         let mut file = options.open(&tmp)?;
-        serde_json::to_writer(&mut file, record)?;
+        serde_json::to_writer(&mut file, value)?;
         file.flush()?;
         file.sync_all()?;
-        fs::rename(&tmp, &path)?;
+        fs::rename(&tmp, path)?;
         Ok(())
     })();
     if result.is_err() {
@@ -562,33 +566,314 @@ fn managed_records(
     Ok(records)
 }
 
-/// New native identities come from launch-specific inputs or outputs.
-pub struct Monitor {
-    pub id: Option<String>,
-    harness: String,
-    selection: Selection,
-    run: PathBuf,
-    cwd: PathBuf,
-    scope: PathBuf,
-    saved: bool,
+const PENDING: &str = ".kitrun-history-v1";
+
+#[derive(Serialize, Deserialize)]
+enum Pending {
+    New {
+        harness: String,
+        id: Option<String>,
+        cwd: PathBuf,
+        scope: PathBuf,
+        selection: Selection,
+    },
+    Resume {
+        record: Box<Record>,
+        selection: Selection,
+        evidence: TurnEvidence,
+    },
 }
-pub fn begin(harness: &str, cwd: &Path, selection: Selection, run: &Path) -> Result<Monitor> {
-    let id = match harness {
+
+#[derive(Serialize, Deserialize)]
+struct PendingFile<T> {
+    store: PathBuf,
+    launch: T,
+}
+
+fn native_store(harness: &str) -> Result<PathBuf> {
+    let path = match harness {
+        "codex" => codex_db()?,
+        "opencode" => opencode_db()?,
+        "claude" => claude_home()?.join("projects"),
+        "grok" => grok_home()?.join("sessions"),
+        "kimi" => crate::config::kimi_home()?.join("sessions"),
+        _ => bail!("Unsupported harness {harness}"),
+    };
+    Ok(std::path::absolute(path)?)
+}
+
+impl Pending {
+    fn read(run: &Path) -> Result<Option<Self>> {
+        let path = run.join(PENDING);
+        match File::open(&path) {
+            Ok(file) => {
+                let entry: PendingFile<Self> = serde_json::from_reader(file)
+                    .with_context(|| format!("Reading {}", path.display()))?;
+                Ok((native_store(entry.launch.harness())? == entry.store).then_some(entry.launch))
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    fn harness(&self) -> &str {
+        match self {
+            Self::New { harness, .. } => harness,
+            Self::Resume { record, .. } => &record.harness,
+        }
+    }
+
+    fn identify(&mut self, run: &Path) -> Result<Option<&str>> {
+        match self {
+            Self::New { id, harness, .. } => {
+                if id.is_none() && harness == "codex" {
+                    let mut ids = Vec::new();
+                    rollout_ids(&run.join("sessions"), &mut ids)?;
+                    ids.sort();
+                    ids.dedup();
+                    if ids.len() > 1 {
+                        bail!("Multiple Codex rollout IDs in isolated launch home");
+                    }
+                    *id = ids.pop();
+                }
+                if id.is_none() && harness == "kimi" {
+                    *id = kimi_session_id(run)?;
+                }
+                Ok(id.as_deref())
+            }
+            Self::Resume { record, .. } => Ok(Some(&record.id)),
+        }
+    }
+
+    fn poll(&mut self, successful_exit: bool) -> Result<bool> {
+        let (harness, id) = match self {
+            Self::New {
+                harness,
+                id: Some(id),
+                ..
+            } => (harness.as_str(), id.as_str()),
+            Self::Resume {
+                record, evidence, ..
+            } => {
+                if !successful_exit && !evidence.completed(record)? {
+                    return Ok(false);
+                }
+                (record.harness.as_str(), record.id.as_str())
+            }
+            _ => return Ok(false),
+        };
+        let Some((_, title, updated)) = native(harness, id)? else {
+            return Ok(false);
+        };
+        let record = match self {
+            Self::New {
+                harness,
+                id,
+                cwd,
+                scope,
+                selection,
+            } => Record {
+                harness: harness.clone(),
+                id: id.clone().expect("identified history"),
+                cwd: cwd.clone(),
+                scope: Some(scope.clone()),
+                selection: selection.clone(),
+                managed: true,
+                title,
+                updated,
+            },
+            Self::Resume {
+                record, selection, ..
+            } => {
+                let mut record = (**record).clone();
+                record.title = title;
+                record.updated = updated.max(now());
+                if record.scope.is_none() {
+                    record.scope = worktree(&record.cwd).ok();
+                }
+                record.selection = selection.clone();
+                record.managed = true;
+                record
+            }
+        };
+        save(&record)?;
+        Ok(true)
+    }
+}
+
+pub struct Monitor {
+    pending: Pending,
+    run: PathBuf,
+    _lock: Option<File>,
+}
+
+fn new_id(harness: &str) -> Result<Option<String>> {
+    Ok(match harness {
         "claude" | "grok" => Some(Uuid::new_v4().to_string()),
         "opencode" => Some(format!("ses_{}", Uuid::new_v4().simple())),
         "codex" | "kimi" => None,
         _ => bail!("Unsupported harness {harness}"),
-    };
-    Ok(Monitor {
-        id,
-        harness: harness.into(),
-        selection,
-        run: run.into(),
-        cwd: fs::canonicalize(cwd)?,
-        scope: worktree(cwd)?,
-        saved: false,
     })
 }
+
+impl Monitor {
+    pub fn new(harness: &str, cwd: &Path, selection: Selection, run: &Path) -> Result<Self> {
+        let id = new_id(harness)?;
+        let lock = id.as_deref().map(|id| lock(harness, id)).transpose()?;
+        let pending = Pending::New {
+            harness: harness.into(),
+            id,
+            selection,
+            cwd: fs::canonicalize(cwd)?,
+            scope: worktree(cwd)?,
+        };
+        Ok(Self {
+            pending,
+            run: run.into(),
+            _lock: lock,
+        })
+    }
+
+    pub fn resume(record: Record, selection: Selection, lock: File, run: &Path) -> Self {
+        // Older native formats can still use exit zero if their markers are unavailable.
+        let evidence = TurnEvidence::capture(&record).unwrap_or_else(|error| {
+            eprintln!("Could not monitor native turn completion: {error:#}");
+            TurnEvidence::Unavailable
+        });
+        let pending = Pending::Resume {
+            record: Box::new(record),
+            selection,
+            evidence,
+        };
+        Self {
+            pending,
+            run: run.into(),
+            _lock: Some(lock),
+        }
+    }
+
+    pub fn new_id(&self) -> Option<&str> {
+        match &self.pending {
+            Pending::New { id, .. } => id.as_deref(),
+            Pending::Resume { .. } => None,
+        }
+    }
+
+    pub fn stage(&self) -> Result<()> {
+        write_json(
+            &self.run.join(PENDING),
+            &PendingFile {
+                store: native_store(self.pending.harness())?,
+                launch: &self.pending,
+            },
+        )
+    }
+
+    pub fn finish(&self) {
+        if let Err(error) = fs::remove_file(self.run.join(PENDING)) {
+            eprintln!("Could not clear pending session metadata: {error}");
+        }
+    }
+
+    pub fn poll(&mut self, successful_exit: bool) -> Result<bool> {
+        let needs_lock = self._lock.is_none();
+        let harness = self.pending.harness().to_owned();
+        if let Some(id) = self.pending.identify(&self.run)?
+            && needs_lock
+        {
+            let lock = lock(&harness, id)?;
+            // Keep the exact ID visible to later resumes even if the native evidence moves.
+            self.stage()?;
+            self._lock = Some(lock);
+        }
+        self.pending.poll(successful_exit)
+    }
+}
+
+fn run_paths() -> Result<Vec<PathBuf>> {
+    let dir = state_root()?.join("runs");
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error.into()),
+    };
+    let mut paths = Vec::new();
+    for entry in entries {
+        let entry = entry?;
+        if entry.file_type()?.is_dir()
+            && Uuid::parse_str(&entry.file_name().to_string_lossy()).is_ok()
+        {
+            paths.push(entry.path());
+        }
+    }
+    Ok(paths)
+}
+
+pub fn recover() -> Result<()> {
+    for run in run_paths()? {
+        if has_pending(&run)
+            && let Err(error) = recover_run(&run)
+        {
+            eprintln!("Could not recover history in {}: {error:#}", run.display());
+        }
+    }
+    Ok(())
+}
+
+fn recover_run(run: &Path) -> Result<()> {
+    let Some(_lease) = crate::run_files::idle_lease(run)? else {
+        return Ok(());
+    };
+    let Some(mut pending) = Pending::read(run)? else {
+        return Ok(());
+    };
+    let id = pending.identify(run)?.map(str::to_owned);
+    let _lock = match id {
+        Some(id) => match lock(pending.harness(), &id) {
+            Ok(lock) => Some(lock),
+            Err(_) => return Ok(()),
+        },
+        None => None,
+    };
+    pending.poll(false)?;
+    fs::remove_file(run.join(PENDING))?;
+    Ok(())
+}
+
+/// A live writer can outlast Kitrun even if it closes the inherited lock descriptor.
+pub fn guard_resume(harness: &str, id: &str) -> Result<()> {
+    for run in run_paths()? {
+        let Some(mut pending) = Pending::read(&run)? else {
+            continue;
+        };
+        if pending.harness() != harness
+            || pending
+                .identify(&run)?
+                .is_some_and(|pending_id| pending_id != id)
+        {
+            continue;
+        }
+        if let Some(_lease) = crate::run_files::idle_lease(&run)? {
+            if let Some(mut pending) = Pending::read(&run)?
+                && pending.identify(&run)? == Some(id)
+            {
+                pending.poll(false)?;
+                fs::remove_file(run.join(PENDING))?;
+            }
+            continue;
+        }
+        bail!(
+            "Cannot lock {harness} conversation {id} for resume: a native launch is still active"
+        );
+    }
+    Ok(())
+}
+
+pub fn has_pending(run: &Path) -> bool {
+    !fs::symlink_metadata(run.join(PENDING))
+        .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+}
+
 fn rollout_ids(root: &Path, ids: &mut Vec<String>) -> Result<()> {
     if !root.is_dir() {
         return Ok(());
@@ -641,48 +926,18 @@ fn kimi_session_id(run: &Path) -> Result<Option<String>> {
     Ok(Some(id.to_owned()))
 }
 
-impl Monitor {
-    /// Call periodically while the child runs, and once after it exits. Never infer identity from a shared store.
-    pub fn poll(&mut self) -> Result<bool> {
-        if self.saved {
-            return Ok(true);
-        }
-        if self.id.is_none() && self.harness == "codex" {
-            let mut ids = Vec::new();
-            rollout_ids(&self.run.join("sessions"), &mut ids)?;
-            ids.sort();
-            ids.dedup();
-            if ids.len() == 1 {
-                self.id = ids.pop();
-            } else if ids.len() > 1 {
-                bail!("Multiple Codex rollout IDs in isolated launch home");
-            }
-        }
-        if self.id.is_none() && self.harness == "kimi" {
-            self.id = kimi_session_id(&self.run)?;
-        }
-        if let Some(id) = &self.id
-            && let Some((_, title, updated)) = native(&self.harness, id)?
-        {
-            save(&Record {
-                harness: self.harness.clone(),
-                id: id.clone(),
-                cwd: self.cwd.clone(),
-                scope: Some(self.scope.clone()),
-                selection: self.selection.clone(),
-                managed: true,
-                title,
-                updated,
-            })?;
-            self.saved = true;
-        }
-        Ok(self.saved)
-    }
-}
-
+#[derive(Serialize, Deserialize)]
 enum TurnEvidence {
-    Journal { path: PathBuf, offset: u64 },
-    OpenCode { db: PathBuf, sequence: Option<u64> },
+    Journal {
+        path: PathBuf,
+        offset: u64,
+        identity: Option<(u64, u64)>,
+    },
+    OpenCode {
+        db: PathBuf,
+        sequence: Option<u64>,
+        identity: (u64, u64),
+    },
     Unavailable,
 }
 
@@ -717,7 +972,13 @@ impl TurnEvidence {
                     Ok(Self::Unavailable)
                 } else {
                     let sequence = Self::opencode_sequence(&db, id)?;
-                    Ok(Self::OpenCode { db, sequence })
+                    let metadata = fs::metadata(&db)?;
+                    let identity = (metadata.dev(), metadata.ino());
+                    Ok(Self::OpenCode {
+                        db,
+                        sequence,
+                        identity,
+                    })
                 };
             }
             _ => None,
@@ -725,12 +986,16 @@ impl TurnEvidence {
         let Some(path) = path else {
             return Ok(Self::Unavailable);
         };
-        let offset = match fs::metadata(&path) {
-            Ok(metadata) => metadata.len(),
-            Err(err) if err.kind() == io::ErrorKind::NotFound => 0,
+        let (offset, identity) = match fs::metadata(&path) {
+            Ok(metadata) => (metadata.len(), Some((metadata.dev(), metadata.ino()))),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => (0, None),
             Err(err) => return Err(err).with_context(|| format!("reading {}", path.display())),
         };
-        Ok(Self::Journal { path, offset })
+        Ok(Self::Journal {
+            path,
+            offset,
+            identity,
+        })
     }
 
     fn opencode_sequence(db: &Path, id: &str) -> Result<Option<u64>> {
@@ -747,10 +1012,22 @@ impl TurnEvidence {
     fn completed(&mut self, record: &Record) -> Result<bool> {
         match self {
             Self::Unavailable => Ok(false),
-            Self::OpenCode { db, sequence } => {
-                Ok(Self::opencode_sequence(db, &record.id)? > *sequence)
+            Self::OpenCode {
+                db,
+                sequence,
+                identity,
+            } => {
+                let Ok(metadata) = fs::metadata(&*db) else {
+                    return Ok(false);
+                };
+                Ok((metadata.dev(), metadata.ino()) == *identity
+                    && Self::opencode_sequence(db, &record.id)? > *sequence)
             }
-            Self::Journal { path, offset } => {
+            Self::Journal {
+                path,
+                offset,
+                identity,
+            } => {
                 let file = match File::open(&*path) {
                     Ok(file) => file,
                     Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(false),
@@ -758,8 +1035,11 @@ impl TurnEvidence {
                         return Err(err).with_context(|| format!("reading {}", path.display()));
                     }
                 };
-                // Never count historical turns again if a native file is truncated.
-                if file.metadata()?.len() < *offset {
+                // A replaced or truncated journal no longer shares this launch baseline.
+                let metadata = file.metadata()?;
+                if metadata.len() < *offset
+                    || identity.is_some_and(|identity| identity != (metadata.dev(), metadata.ino()))
+                {
                     *self = Self::Unavailable;
                     return Ok(false);
                 }
@@ -799,60 +1079,20 @@ fn completed_event(harness: &str, id: &str, event: &Value) -> bool {
     }
 }
 
-pub struct ResumeMonitor {
-    record: Record,
-    selection: Selection,
-    evidence: TurnEvidence,
-    _lock: File,
-}
-
-impl ResumeMonitor {
-    pub fn lock(harness: &str, id: &str) -> Result<File> {
-        let lock_path = record_path(harness, id)?.with_extension("lock");
-        fs::create_dir_all(lock_path.parent().context("History lock has no parent")?)?;
-        let mut options = fs::OpenOptions::new();
-        options.read(true).write(true).create(true).truncate(false);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let lock = options.open(&lock_path)?;
-        lock.try_lock()
-            .with_context(|| format!("Cannot lock {} conversation {} for resume", harness, id))?;
-        Ok(lock)
+pub fn lock(harness: &str, id: &str) -> Result<File> {
+    let lock_path = record_path(harness, id)?.with_extension("lock");
+    fs::create_dir_all(lock_path.parent().context("History lock has no parent")?)?;
+    let mut options = fs::OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
     }
-
-    pub fn begin(record: Record, selection: Selection, lock: File) -> Result<Self> {
-        // Older native formats can still use exit zero if their turn markers are unavailable.
-        let evidence = TurnEvidence::capture(&record).unwrap_or_else(|error| {
-            eprintln!("Could not monitor native turn completion: {error:#}");
-            TurnEvidence::Unavailable
-        });
-        Ok(Self {
-            record,
-            selection,
-            evidence,
-            _lock: lock,
-        })
-    }
-
-    pub fn poll(&mut self, successful_exit: bool) -> Result<bool> {
-        if (successful_exit || self.evidence.completed(&self.record)?)
-            && let Some((_, title, updated)) = native(&self.record.harness, &self.record.id)?
-        {
-            self.record.title = title;
-            self.record.updated = updated.max(now());
-            if self.record.scope.is_none() {
-                self.record.scope = worktree(&self.record.cwd).ok();
-            }
-            self.record.selection = self.selection.clone();
-            self.record.managed = true;
-            save(&self.record)?;
-            return Ok(true);
-        }
-        Ok(false)
-    }
+    let lock = options.open(&lock_path)?;
+    lock.try_lock()
+        .with_context(|| format!("Cannot lock {} conversation {} for resume", harness, id))?;
+    Ok(lock)
 }
 
 #[cfg(test)]
@@ -1058,30 +1298,11 @@ mod tests {
 
     #[test]
     fn only_supported_harnesses_get_preassigned_ids() {
-        let dir = Path::new("/tmp");
-        assert!(
-            begin("claude", dir, Selection::default(), dir)
-                .unwrap()
-                .id
-                .is_some()
-        );
-        assert!(
-            begin("grok", dir, Selection::default(), dir)
-                .unwrap()
-                .id
-                .is_some()
-        );
-        assert!(
-            begin("codex", dir, Selection::default(), dir)
-                .unwrap()
-                .id
-                .is_none()
-        );
-        let open = begin("opencode", dir, Selection::default(), dir)
-            .unwrap()
-            .id
-            .unwrap();
+        assert!(new_id("claude").unwrap().is_some());
+        assert!(new_id("grok").unwrap().is_some());
+        assert!(new_id("codex").unwrap().is_none());
+        let open = new_id("opencode").unwrap().unwrap();
         assert!(Uuid::parse_str(open.strip_prefix("ses_").unwrap()).is_ok());
-        assert!(begin("other", dir, Selection::default(), dir).is_err());
+        assert!(new_id("other").is_err());
     }
 }
