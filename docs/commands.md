@@ -1,6 +1,6 @@
 ---
 title: Command reference
-description: Kitrun commands, selection flags, native arguments and common diagnostics.
+description: Look up the launch flags, accepted values and native argument boundary. Diagnose ambiguous names, empty glob matches and unsupported hook profiles.
 ---
 
 # Command reference

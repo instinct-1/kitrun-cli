@@ -1,6 +1,6 @@
 ---
 title: Conversation history
-description: Find a conversation by worktree, resume by native ID and change what loads on the next turn.
+description: Find a managed conversation by worktree or adopt one by native ID. Override or reset saved selections and learn what happens to run files after exit or interruption.
 ---
 
 # Conversation history
@@ -31,3 +31,11 @@ Explicit flags take precedence over resets. Other saved categories keep their se
 Keep both the native harness data and Kitrun's state directory. Kitrun uses `$XDG_STATE_HOME/kitrun`, or `~/.local/state/kitrun` by default. Codex's native index can reference rollout files under Kitrun's state directory.
 
 One native conversation is associated with each launch. If you start another thread through a native command, use its exact ID to adopt it. A live writer can prevent a second resume of the same conversation. Wait for it to finish before retrying.
+
+## Run directories and cleanup
+
+For a real launch, Kitrun creates a private `runs/<uuid>/` directory under its state directory. For Codex, Kitrun points the child process's `CODEX_HOME` at that directory. It writes the resolved settings there and links files that Codex shares across sessions. Other adapters use their own native configuration paths, flags and environment variables. The harness runs in your working directory and inherits your filesystem permissions.
+
+Kitrun waits for the harness to exit. A hung harness has no automatic timeout. Try the native interrupt or quit command first. If the child survives the wrapper, a lock and a recorded process ID protect its run files. On the next real launch, Kitrun checks for completed native turns and retries cleanup of idle runs.
+
+Ordinary exits require no manual cleanup. Keep the `runs/` directory when clearing caches or moving machines. Codex can still reference the `sessions/` and `archived_sessions/` subdirectories. Grok can retain a run while a leader socket or external leader marker remains.

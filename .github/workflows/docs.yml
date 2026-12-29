@@ -5,6 +5,7 @@ on:
     paths:
       - 'docs/**'
       - 'public/**'
+      - 'scripts/docs-index.ts'
       - 'docmd.config.json'
       - '.mise.toml'
       - 'package.json'

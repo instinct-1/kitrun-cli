@@ -1,9 +1,9 @@
 ---
-title: Install and start
-description: Install Kitrun on macOS or Linux and preview your first session.
+title: Getting started
+description: Choose a Linux or macOS archive, verify its checksum and initialise Kitrun. Preview a first session or point Kitrun at skills and profiles in your dotfiles.
 ---
 
-# Install and start
+# Getting started
 
 Kitrun starts a harness already installed on your machine. Put its executable on your `PATH`. Install Git for worktree detection and the `sqlite3` command for Codex and OpenCode history.
 
@@ -44,7 +44,7 @@ Init creates `~/.config/kitrun/settings.jsonc`, a personal skills directory and 
 
 Set `skillsDir` and `profilesDir` to your own directories. Relative paths resolve from the settings file. Export any variable used in a path before running Kitrun.
 
-```jsonc
+```jsonc "~/.config/kitrun/settings.jsonc"
 {
   "skillsDir": "$DOTFILES/ai/shared/skills",
   "profilesDir": "$DOTFILES/ai/kitrun-profiles"

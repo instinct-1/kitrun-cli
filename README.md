@@ -5,7 +5,7 @@
 
 # Kitrun
 
-Kitrun launches Claude, Codex, Kimi, Grok, and OpenCode with the personal skills, hooks, instructions, and model you select. Each launch uses the installed harness and its native conversation history.
+Launch and resume local coding agents with the skills, hooks, instructions, and model you choose for each session. Kitrun supports Claude Code, Codex, Kimi, Grok, and OpenCode.
 
 Read the [documentation](https://instinct-1.github.io/kitrun-cli/) or download a [Linux or macOS release](https://github.com/instinct-1/kitrun-cli/releases).
 
@@ -29,7 +29,7 @@ kitrun codex -s profile:kitrun-admin
 
 If you keep your content in dotfiles, set both paths in `settings.jsonc`. Export `DOTFILES` on each machine. Kitrun expands the expressions at launch.
 
-```jsonc
+```jsonc "~/.config/kitrun/settings.jsonc"
 {
   "skillsDir": "$DOTFILES/ai/shared/skills",
   "profilesDir": "$DOTFILES/ai/kitrun-profiles"
@@ -103,3 +103,7 @@ For file-backed MCP OAuth, Kitrun stages credentials in the private Codex home a
 ## Build the documentation
 
 Edit the Markdown in `docs/`. Run `mise exec -- bun install --frozen-lockfile`, then `mise exec -- bun run docs:dev` for a local preview. The Documentation workflow validates the site, builds the Summer template and publishes the generated site to GitHub Pages on changes to its inputs on `main`.
+
+## License
+
+[MIT](LICENSE)

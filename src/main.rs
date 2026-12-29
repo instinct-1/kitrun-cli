@@ -35,7 +35,7 @@ fn cli() -> Cli {
         );
     let mut cli = Cli::new("kitrun")
         .version(env!("CARGO_PKG_VERSION"))
-        .about("Launch a coding harness with per-session settings")
+        .about(env!("CARGO_PKG_DESCRIPTION"))
         .subcommand_required(true)
         .arg_required_else_help(true)
         .subcommand(init);

@@ -1,6 +1,6 @@
 ---
 title: Targets and credentials
-description: Give a provider configuration a name and map a short model name to a native model ID.
+description: Group a provider, region and per-harness model IDs under a named target. Bind credentials to helper commands and preview the resolved model before launch.
 ---
 
 # Targets and credentials
@@ -11,7 +11,7 @@ A target groups a provider, region and per-harness model mappings. Two targets c
 
 This example configures Codex for Amazon Bedrock runtime. Replace the region, model ID and helper path with values supported by your account. The helper must be executable and print the credential on standard output.
 
-```jsonc
+```jsonc "~/.config/kitrun/settings.jsonc"
 {
   "skillsDir": "skills",
   "profilesDir": "profiles",
