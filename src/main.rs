@@ -54,6 +54,15 @@ fn cli() -> Cli {
                     .action(ArgAction::SetTrue)
                     .help("Print the resolved configuration without fetching credentials"),
             )
+            .arg(Arg::new("reset")
+                .long("reset")
+                .requires("resume")
+                .action(ArgAction::Append)
+                .value_delimiter(',')
+                .value_parser(["skills","hooks","instructions","repo-skills","target","model"])
+                .value_name("CATEGORY[,CATEGORY...]")
+                .help("Resume using current defaults for these categories; repo-skills restores repository discovery"))
+            .after_help("Example: kitrun codex -s 'skill:aws/**/rds*' --dry-run\nPersonal skills and hooks replace their defaults. Repository skills take precedence; instructions add to standing rules.")
             .arg(Arg::new("target").long("target").value_name("NAME"))
             .arg(Arg::new("model").long("model").value_name("NAME"))
             .arg(
@@ -166,6 +175,23 @@ fn run() -> Result<i32> {
         .as_ref()
         .map(|r| r.selection.clone())
         .unwrap_or_default();
+    let resets = opts
+        .get_many::<String>("reset")
+        .into_iter()
+        .flatten()
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    for category in &resets {
+        match *category {
+            "skills" => selection.skills = None,
+            "hooks" => selection.hooks = None,
+            "instructions" => selection.instructions.clear(),
+            "repo-skills" => selection.ignore_repo_skills = false,
+            "target" => selection.target = None,
+            "model" => selection.model = None,
+            _ => unreachable!("categories validated by clap"),
+        }
+    }
     let list = |id| {
         opts.get_many::<String>(id)
             .map(|values| values.cloned().collect::<Vec<_>>())
@@ -188,7 +214,7 @@ fn run() -> Result<i32> {
     if let Some(name) = opts.get_one::<String>("model") {
         selection.model = Some(name.clone());
     }
-    let plan = config::resolve(harness, cwd, &selection)?;
+    let mut plan = config::resolve(harness, cwd, &selection)?;
     if harness == "codex"
         && let (Some(record), Some(target), Some(provider)) =
             (&record, &plan.target, &plan.provider)
@@ -198,11 +224,17 @@ fn run() -> Result<i32> {
     adapters::validate(&plan, record.as_ref().map(|r| r.id.as_str()))?;
     if opts.get_flag("dry-run") {
         let mut preview = serde_json::to_value(&plan)?;
+        // Native arguments can contain prompt text, tokens and vendor-specific
+        // settings. Report their presence without logging or persisting them.
+        preview["nativeArgumentsPresent"] = opts.contains_id("native").into();
+        if opts.contains_id("native") {
+            preview["nativeArgumentNotice"] = "Native arguments can override the Kitrun selections shown here and are not saved for resume.".into();
+        }
         let saved = record.as_ref().map(|r| &r.selection);
         let source = |key, remembered, configured| {
             if opts.contains_id(key) {
                 "flag"
-            } else if remembered {
+            } else if remembered && !resets.contains(&key) {
                 "saved-selection"
             } else if configured {
                 "settings"
@@ -240,9 +272,7 @@ fn run() -> Result<i32> {
     }
     let run = history::run_dir()?;
     fs::set_permissions(&run, fs::Permissions::from_mode(0o700))?;
-    if plan.skills.iter().any(|s| s.origin == "built-in") {
-        admin::install()?;
-    }
+    admin::stage(&mut plan, &run)?;
     let mut monitor = if record.is_none() {
         Some(history::begin(harness, cwd, plan.selection.clone(), &run)?)
     } else {

@@ -152,7 +152,22 @@ fn launch_settings(command: &mut Command, plan: &Plan) -> Result<LaunchSettings>
         }
     }
     if plan.manage_hooks {
-        settings.insert("disableAllHooks".into(), Value::Bool(false));
+        // A content selection must never grant permission to run hooks.
+        // Omit inherited false so the generated high-priority overlay cannot
+        // re-enable hooks that a project or a managed policy disabled.
+        let base_disabled = settings.get("disableAllHooks") == Some(&Value::Bool(true));
+        if !base_disabled {
+            settings.remove("disableAllHooks");
+        }
+        if !plan.hooks.is_empty() {
+            if base_disabled {
+                bail!(
+                    "Claude disableAllHooks in {} conflicts with the selected hook profiles",
+                    plan.base_config.as_deref().unwrap().display()
+                );
+            }
+            check_hook_settings(&plan.cwd)?;
+        }
         settings.insert("hooks".into(), Value::Object(hooks(plan)?));
     }
 
@@ -198,6 +213,44 @@ fn launch_settings(command: &mut Command, plan: &Plan) -> Result<LaunchSettings>
         settings,
         excluded,
     })
+}
+
+fn check_hook_settings(cwd: &Path) -> Result<()> {
+    let root = crate::history::worktree(cwd)?;
+    let mut paths = Vec::new();
+    for directory in cwd.ancestors().take_while(|p| p.starts_with(&root)) {
+        for name in ["settings.json", "settings.local.json"] {
+            paths.push(directory.join(".claude").join(name));
+        }
+    }
+    #[cfg(target_os = "macos")]
+    let managed = Path::new("/Library/Application Support/ClaudeCode");
+    #[cfg(not(target_os = "macos"))]
+    let managed = Path::new("/etc/claude-code");
+    paths.push(managed.join("managed-settings.json"));
+    let fragments = managed.join("managed-settings.d");
+    if fragments.is_dir() {
+        for entry in fs::read_dir(fragments)? {
+            let path = entry?.path();
+            if path.extension().is_some_and(|ext| ext == "json")
+                && !path
+                    .file_name()
+                    .is_some_and(|n| n.as_encoded_bytes().starts_with(b"."))
+            {
+                paths.push(path);
+            }
+        }
+    }
+    for path in paths.into_iter().filter(|p| p.is_file()) {
+        let settings: Map<String, Value> = crate::config::read_json(&path)?;
+        if settings.get("disableAllHooks") == Some(&Value::Bool(true)) {
+            bail!(
+                "Claude disableAllHooks in {} conflicts with the selected hook profiles",
+                path.display()
+            );
+        }
+    }
+    Ok(())
 }
 
 fn repository_skill_names(cwd: &Path) -> Result<Vec<String>> {

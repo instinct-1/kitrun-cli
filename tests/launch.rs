@@ -661,7 +661,7 @@ fn preview_and_launch_agree_on_adapter_target_errors() {
 }
 
 #[test]
-fn claude_launch_explicitly_enables_selected_hooks() {
+fn claude_preserves_hook_disable_settings_and_rejects_conflicts() {
     let f = Fixture::new();
     f.ok(&["init"]);
     let settings = f.dir.join(".claude/settings.json");
@@ -679,10 +679,28 @@ fn claude_launch_explicitly_enables_selected_hooks() {
     )
     .unwrap();
     f.script("claude", "#!/bin/sh\nwhile [ \"$#\" -gt 0 ]; do\n  if [ \"$1\" = --settings ]; then cat \"$2\"; exit; fi\n  shift\ndone\nexit 2\n");
+    assert_rejected_before_staging(&f, &["claude", "-H", "marker"], "disableAllHooks");
+    let overlay: Value = serde_json::from_str(&f.ok(&["claude", "--hooks="])).unwrap();
+    assert_eq!(overlay["disableAllHooks"], true);
+    assert_eq!(overlay["hooks"], json!({}));
+    fs::write(&settings, r#"{"disableAllHooks":false}"#).unwrap();
+    let project = f.dir.join("repo/.claude/settings.local.json");
+    fs::create_dir_all(project.parent().unwrap()).unwrap();
+    fs::write(&project, r#"{"disableAllHooks":true}"#).unwrap();
+    for args in [
+        vec!["claude", "-H", "marker"],
+        vec!["claude", "-H", "marker", "--dry-run"],
+    ] {
+        let output = f.run(&args);
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("settings.local.json"));
+    }
+    let overlay: Value = serde_json::from_str(&f.ok(&["claude", "--hooks="])).unwrap();
+    assert!(overlay.get("disableAllHooks").is_none());
+    fs::remove_file(project).unwrap();
     let overlay: Value = serde_json::from_str(&f.ok(&["claude", "-H", "marker"])).unwrap();
-    assert_eq!(overlay["disableAllHooks"], false);
+    assert!(overlay.get("disableAllHooks").is_none());
     assert_eq!(overlay["hooks"]["Stop"][0]["hooks"][0]["command"], "new");
-    assert!(fs::read_to_string(settings).unwrap().contains("\"old\""));
 }
 
 fn assert_rejected_before_staging(f: &Fixture, args: &[&str], message: &str) {
