@@ -59,4 +59,27 @@
 - Ran the Rust suite. All 71 tests passed, including version selection, cooldown, explicit update before init, failed installation and successful replacement. Clippy passed with warnings denied.
 - Ran a terminal fixture with a recording harness, installer and registry lookup. Confirmed Enter, yes, a five-second timeout, an unavailable registry and the daily cooldown. The harness ran in each case.
 - Verified zero lookups for dry runs and terminal sessions with markers for Codex, Claude, OpenCode, Kimi, Grok, CI, Kitrun child sessions and the explicit opt-out.
-- Cargo verified the package during a publish dry run. The actual upload stopped before publication because Cargo had no registry token. A registry installation remains pending.
+- Cargo verified the package during a publish dry run. Published 0.2.0 on crates.io. Installed it by name into an empty Cargo root. The registry binary initialized a clean home and reported that 0.2.0 was current.
+
+## software-updates: Publish future stable releases
+
+### Scenario: Matching stable release
+- **Surface:** Release workflow
+- **Drive:** Check a matching tag against a registry response for an absent version. Repeat for a published version.
+- **Pass:** Only the absent version selects upload.
+- **Evidence:** Release workflow preflight check.
+- **Scope:** Distribution
+
+### Scenario: Tag mismatch
+- **Surface:** Release workflow
+- **Drive:** Use a release tag different from the manifest version.
+- **Pass:** Preflight fails before acquiring a publishing credential.
+- **Evidence:** Release workflow preflight check.
+- **Scope:** Distribution
+
+### Scenario: Rehearse publication
+- **Surface:** GitHub Actions and crates.io
+- **Drive:** Dispatch the workflow from main.
+- **Pass:** Package verification and trusted authentication succeed. The upload step is skipped.
+- **Evidence:** Workflow run recorded below.
+- **Scope:** Distribution

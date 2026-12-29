@@ -1,0 +1,63 @@
+name: Publish Rust crate
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-kitrun-crate
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.event_name == 'workflow_dispatch' || !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    environment: crates-io
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@5228313ee0372e111a38da051671ca30fc5a96db # v3
+        with:
+          install_args: rust
+      - name: Check the release tag and registry
+        id: release
+        if: github.event_name == 'release'
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          version=$(cargo metadata --locked --no-deps --format-version 1 | jq -er '.packages[] | select(.name == "kitrun") | .version')
+          if [[ "$RELEASE_TAG" != "v$version" || "$version" == *-* ]]; then
+            echo "::error::Expected a stable release with tag v$version. Received $RELEASE_TAG."
+            exit 1
+          fi
+          response=$(curl --silent --show-error --retry 2 --output "$RUNNER_TEMP/crate.json" --write-out '%{http_code}' \
+            --user-agent 'kitrun release workflow (github.com/instinct-1/kitrun-cli)' \
+            "https://crates.io/api/v1/crates/kitrun/$version")
+          case "$response" in
+            200) jq -e --arg version "$version" '.version.num == $version' "$RUNNER_TEMP/crate.json" >/dev/null
+                 echo 'published=true' >> "$GITHUB_OUTPUT" ;;
+            404) echo 'published=false' >> "$GITHUB_OUTPUT" ;;
+            *)   echo "::error::Registry lookup failed (HTTP $response)."; exit 1 ;;
+          esac
+      - name: Test and verify the package
+        if: steps.release.outputs.published != 'true'
+        run: |
+          cargo test --locked
+          cargo package --locked
+      - name: Authenticate to crates.io
+        if: steps.release.outputs.published != 'true'
+        id: auth
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+      - name: Publish the release
+        if: github.event_name == 'release' && steps.release.outputs.published == 'false'
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+        run: cargo publish --locked --registry crates-io

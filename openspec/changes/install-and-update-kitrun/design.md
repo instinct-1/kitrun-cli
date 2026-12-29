@@ -13,3 +13,7 @@ Require interactive standard streams. Suppress automatic checks in agent and CI 
 ## Trade-offs
 
 Compiling updates requires Cargo and a Rust toolchain. An accepted automatic update applies to the next invocation. An agent with a PTY and no identifying environment can set the explicit opt-out. An unanswered prompt expires after five seconds.
+
+## Release workflow
+
+A stable GitHub Release selects the tagged source. Require an exact match between the tag and the package version. Test and package before the token exchange. Bind the crates.io trusted publisher to the repository, workflow filename and GitHub environment. A manual run exercises packaging and authentication without uploading a version.

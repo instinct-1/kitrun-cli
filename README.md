@@ -120,6 +120,12 @@ For file-backed MCP OAuth, Kitrun stages credentials in the private Codex home a
 
 Edit the Markdown in `docs/`. Run `mise exec -- bun install --frozen-lockfile`, then `mise exec -- bun run docs:dev` for a local preview. The Documentation workflow validates the site, builds the Summer template and publishes the generated site to GitHub Pages on changes to its inputs on `main`.
 
+## Publish a release
+
+Set the new version in `Cargo.toml`, update `Cargo.lock`, and commit both. Publish a stable GitHub Release with the matching tag, such as `v0.2.1`. The **Publish Rust crate** workflow tests the tagged source and publishes the crate with a short-lived credential. A rerun skips an already published version.
+
+To test the package and crates.io authentication without publishing a version, run **Publish Rust crate** manually from GitHub Actions.
+
 ## License
 
 [MIT](LICENSE)

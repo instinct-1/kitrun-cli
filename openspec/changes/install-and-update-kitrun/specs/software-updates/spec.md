@@ -40,3 +40,18 @@ The command `kitrun update` SHALL check the registry immediately, including befo
 #### Scenario: Failed installation
 - **WHEN** the build or installation fails
 - **THEN** the explicit command reports failure and the old executable remains usable.
+
+### Requirement: Publish future stable releases
+A published stable GitHub Release SHALL trigger Cargo publication for the matching manifest version. The workflow SHALL use a short-lived crates.io credential.
+
+#### Scenario: Matching stable release
+- **WHEN** a maintainer publishes a stable release with a matching version tag
+- **THEN** the workflow tests the tagged code and publishes the package if that version is absent.
+
+#### Scenario: Tag mismatch
+- **WHEN** the release tag differs from the manifest version
+- **THEN** the workflow stops before publication.
+
+#### Scenario: Rehearse publication
+- **WHEN** a maintainer starts the workflow manually
+- **THEN** it tests packaging and registry authentication without uploading a version.
