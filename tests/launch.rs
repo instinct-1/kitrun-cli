@@ -1396,7 +1396,6 @@ fn bundled_admin_rejects_yaml_aliases_in_selected_and_native_skills() {
     }
 }
 
-<<<<<<< HEAD
 #[test]
 fn codex_relocates_typed_paths_and_replaces_inline_hooks() {
     let f = Fixture::new();
@@ -1455,7 +1454,9 @@ fn codex_rejects_legacy_profile_in_preview_and_launch() {
         let output = f.run(args);
         assert!(!output.status.success());
         assert!(String::from_utf8_lossy(&output.stderr).contains("legacy profile"));
-=======
+    }
+}
+
 fn wait_until(path: &Path, ready: impl Fn() -> bool) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     while !ready() {
@@ -1615,7 +1616,6 @@ exit 7
         let preview = f.ok(&["codex", "--resume", id, "--dry-run"]);
         assert!(preview.contains("original"), "{preview}");
         assert!(run.join("sessions").is_dir());
->>>>>>> 569f7f9 (fix(history): preserve conversation ownership across launcher death)
     }
 }
 
