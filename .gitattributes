@@ -1,0 +1,5 @@
+# Imported development skills include tools written in other languages.
+.agents/** linguist-vendored
+
+# OpenSpec keeps verification scripts alongside its specifications and evidence.
+openspec/** linguist-documentation
