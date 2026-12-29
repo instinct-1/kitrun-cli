@@ -54,7 +54,7 @@ kitrun codex -H 'hook:aws/**/rds*' -i 'instruction:aws/**/rds*'
 
 A complete `**` segment matches zero or more folders. Hook selectors resolve relative to `profilesDir/hooks/`. Instruction selectors resolve relative to `profilesDir/instructions/` and omit the `.md` suffix. The `hook:` and `instruction:` prefixes are optional on their respective flags. Each pattern expands in relative-path order, and the first occurrence determines registration or instruction order. A selected hook profile must support the requested harness.
 
-Skill profiles accept the same skill selectors, for example `["skill:aws/db/rds*", "impeccable"]`. Overlapping selections load a skill once. A pattern with no matches stops the launch. A launch also stops if different selected paths supply the same native skill name.
+Skill profiles accept skill selectors and explicit nested profiles, for example `["skill:aws/db/rds*", "impeccable", "profile:shared"]`. Bare names inside profiles select skills. Profile cycles stop the launch. Overlapping selections load a skill once. A pattern with no matches stops the launch. After choosing harness variants and applying repository precedence, different effective paths with the same native manifest name stop the launch.
 
 A bare launch inherits native settings. A configured default or a launch selection replaces that category of personal skills or hooks. An empty default list clears the category. Standing instructions apply alongside additional instructions.
 

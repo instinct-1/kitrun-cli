@@ -10,6 +10,8 @@ Each session exposes the skills, hooks, and instructions selected for the curren
 
 Kitrun SHALL accept individual skills and skill profiles through `-s` or `--skills`. A skill profile is a JSONC list in `profilesDir/skills/<name>.jsonc`. Explicit selections replace default skill selections for this launch. Kitrun SHALL accept repeated flags and comma-separated names and load each resulting skill once.
 
+Profile members MAY explicitly reference other profiles with `profile:`. Bare members select skills. Kitrun SHALL reject profile cycles and report the chain.
+
 #### Scenario: Limited selection
 
 - **WHEN** the user selects `socratic-tutor` with OpenSpec skills in the repository
@@ -116,7 +118,7 @@ Kitrun SHALL discover personal skills recursively under the configured skills ro
 
 #### Scenario: Resolve conflicting or empty selections
 
-- **WHEN** a short name identifies multiple personal skills, or two selected paths supply the same skill name
+- **WHEN** a short name identifies multiple personal skills, or two effective paths supply the same native manifest name after variant selection and repository precedence
 - **THEN** Kitrun stops before launch and lists the conflicting paths.
 - **WHEN** a glob has no matching skill
 - **THEN** Kitrun stops before launch and reports the pattern.

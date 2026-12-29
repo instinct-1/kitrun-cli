@@ -1786,3 +1786,99 @@ fn codex_recovers_file_oauth_changes_after_wrapper_exit() {
     }
     assert_eq!(fs::read_to_string(native).unwrap(), r#"{"recovered":true}"#);
 }
+
+#[test]
+fn nested_profiles_preserve_bare_skill_members_and_reject_cycles() {
+    let f = Fixture::new();
+    f.ok(&["init"]);
+    f.skill(".config/kitrun/skills", "leaf");
+    let profiles = f.dir.join(".config/kitrun/profiles/skills");
+    fs::write(profiles.join("outer.jsonc"), r#"["profile:inner"]"#).unwrap();
+    fs::write(profiles.join("inner.jsonc"), r#"["leaf"]"#).unwrap();
+    fs::write(profiles.join("leaf.jsonc"), r#"["profile:outer"]"#).unwrap();
+    let preview = f.ok(&["codex", "-s", "profile:outer", "--dry-run"]);
+    assert!(preview.contains("leaf"));
+    f.script("codex", "#!/bin/sh\nexit 0\n");
+    f.ok(&["codex", "-s", "profile:outer"]);
+    fs::write(profiles.join("inner.jsonc"), r#"["profile:outer"]"#).unwrap();
+    for args in [
+        &["codex", "-s", "profile:outer", "--dry-run"][..],
+        &["codex", "-s", "profile:outer"][..],
+    ] {
+        let output = f.run(args);
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("outer -> inner -> outer"));
+    }
+}
+
+#[test]
+fn native_skill_identities_checked_after_variant_and_repository_precedence() {
+    let f = Fixture::new();
+    f.ok(&["init"]);
+    f.skill(".config/kitrun/skills", "alpha");
+    f.skill(".config/kitrun/skills", "beta");
+    let root = f.dir.join(".config/kitrun/skills");
+    let manifest = "---\nname: palette-guide\ndescription: test\n---\nTest";
+    for name in ["alpha", "beta"] {
+        fs::write(root.join(name).join("SKILL.md"), manifest).unwrap();
+    }
+    for args in [
+        &["codex", "-s", "alpha,beta", "--dry-run"][..],
+        &["codex", "-s", "alpha,beta"][..],
+    ] {
+        let output = f.run(args);
+        assert!(!output.status.success());
+        let err = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            err.contains("palette-guide") && err.contains("alpha") && err.contains("beta"),
+            "{err}"
+        );
+    }
+    for name in ["alpha", "beta"] {
+        let variant = root.join(name).join("codex");
+        fs::create_dir_all(&variant).unwrap();
+        fs::write(variant.join("SKILL.md"), manifest).unwrap();
+        fs::write(
+            root.join(name).join("SKILL.md"),
+            format!("---\nname: {name}\n---\n"),
+        )
+        .unwrap();
+    }
+    assert!(
+        !f.run(&["codex", "-s", "alpha,beta", "--dry-run"])
+            .status
+            .success()
+    );
+    f.skill("repo/.agents/skills", "alpha");
+    let preview = f.ok(&["codex", "-s", "alpha,beta", "--dry-run"]);
+    assert!(preview.contains("repository"));
+    f.script("codex", "#!/bin/sh\nexit 0\n");
+    f.ok(&["codex", "-s", "alpha,beta"]);
+}
+
+#[test]
+fn repository_shadows_all_same_folder_personal_skills_before_collision_check() {
+    let f = Fixture::new();
+    f.ok(&["init"]);
+    f.skill(".config/kitrun/skills/one", "shared");
+    f.skill(".config/kitrun/skills/two", "shared");
+    f.skill("repo/.agents/skills", "shared");
+    f.ok(&[
+        "codex",
+        "-s",
+        "skill:one/shared,skill:two/shared",
+        "--dry-run",
+    ]);
+    assert!(
+        !f.run(&[
+            "codex",
+            "-s",
+            "skill:one/shared,skill:two/shared",
+            "--ignore",
+            "repo-skills",
+            "--dry-run"
+        ])
+        .status
+        .success()
+    );
+}

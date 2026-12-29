@@ -326,6 +326,43 @@ fn list_skills(root: &Path) -> Result<Vec<(String, PathBuf)>> {
     Ok(entries)
 }
 
+fn expand_profile(
+    name: &str,
+    profiles: &Path,
+    stack: &mut Vec<String>,
+    expanded: &mut Vec<String>,
+    bundled: &mut bool,
+) -> Result<()> {
+    valid_name(name)?;
+    if stack.iter().any(|item| item == name) {
+        stack.push(name.to_owned());
+        bail!("skill profile cycle: {}", stack.join(" -> "));
+    }
+    let path = profiles.join("skills").join(format!("{name}.jsonc"));
+    if name == crate::admin::PROFILE {
+        if path.is_file() {
+            bail!(
+                "embedded profile:{name} conflicts with configured profile {}",
+                path.display()
+            );
+        }
+        *bundled = true;
+        return Ok(());
+    }
+    stack.push(name.to_owned());
+    let members: Vec<String> =
+        read_json(&path).with_context(|| format!("reading skill profile {}", path.display()))?;
+    for member in names(&members) {
+        if let Some(nested) = member.strip_prefix("profile:") {
+            expand_profile(nested, profiles, stack, expanded, bundled)?;
+        } else {
+            expanded.push(member);
+        }
+    }
+    stack.pop();
+    Ok(())
+}
+
 pub fn resolve(harness: &str, cwd: &Path, selection: &Selection) -> Result<Plan> {
     if !HARNESSES.contains(&harness) {
         bail!("unsupported harness {harness}");
@@ -473,16 +510,14 @@ pub fn resolve(harness: &str, cwd: &Path, selection: &Selection) -> Result<Plan>
             if kind.is_empty() && personal && (profile.is_file() || built_profile) {
                 bail!("ambiguous {name}: use skill:{name} or profile:{name}");
             }
-            if built_profile {
-                if profile.is_file() {
-                    bail!(
-                        "embedded profile:{name} conflicts with configured profile {}",
-                        profile.display()
-                    );
-                }
-                bundled_admin = true;
-            } else if kind == "profile" || (kind.is_empty() && profile.is_file()) {
-                expanded.extend(read_json::<Vec<String>>(&profile)?);
+            if built_profile || kind == "profile" || (kind.is_empty() && profile.is_file()) {
+                expand_profile(
+                    name,
+                    &profiles_dir,
+                    &mut Vec::new(),
+                    &mut expanded,
+                    &mut bundled_admin,
+                )?;
             } else {
                 expanded.push(name.into());
             }
@@ -495,17 +530,28 @@ pub fn resolve(harness: &str, cwd: &Path, selection: &Selection) -> Result<Plan>
                     let name = relative.rsplit('/').next().unwrap();
                     let variant = root.join(harness);
                     let path = if variant.exists() { variant } else { root };
-                    if let Some(previous) = selected.get(name) {
-                        if previous.path != path {
-                            bail!(
-                                "conflicting skills named {name}: {} and {}",
-                                previous.path.display(),
-                                path.display()
-                            );
-                        }
+                    if selected.values().any(|skill| skill.path == path) {
                         continue;
                     }
-                    add_skill(&mut selected, name, path, "configured")?;
+                    let key = if selected.contains_key(name) {
+                        format!("\0{relative}")
+                    } else {
+                        name.to_owned()
+                    };
+                    if !path.join("SKILL.md").is_file() {
+                        bail!(
+                            "skill {name} is incomplete: {} has no SKILL.md",
+                            path.display()
+                        );
+                    }
+                    selected.insert(
+                        key,
+                        Source {
+                            name: name.into(),
+                            path,
+                            origin: "configured".into(),
+                        },
+                    );
                 }
                 continue;
             }
@@ -586,11 +632,45 @@ pub fn resolve(harness: &str, cwd: &Path, selection: &Selection) -> Result<Plan>
                         path,
                         origin: "repository".into(),
                     };
-                    if let Some(old) = selected.insert(name, source) {
-                        shadowed_skills.push(old);
+                    let keys: Vec<_> = selected
+                        .iter()
+                        .filter(|(_, skill)| skill.name == name)
+                        .map(|(key, _)| key.clone())
+                        .collect();
+                    for key in keys {
+                        shadowed_skills.push(selected.remove(&key).unwrap());
                     }
+                    selected.insert(name, source);
                 }
             }
+        }
+    }
+    let mut identities = BTreeMap::<String, &Source>::new();
+    let mut directories = BTreeMap::<String, &Source>::new();
+    for skill in selected.values() {
+        if let Some(previous) = directories.insert(skill.name.clone(), skill)
+            && previous.path != skill.path
+        {
+            bail!(
+                "conflicting skills named {}: {} and {}",
+                skill.name,
+                previous.path.display(),
+                skill.path.display()
+            );
+        }
+        let identity = if skill.origin == "built-in" {
+            skill.name.clone()
+        } else {
+            crate::admin::native_name(&skill.path)?.unwrap_or_else(|| skill.name.clone())
+        };
+        if let Some(previous) = identities.insert(identity.clone(), skill)
+            && previous.path != skill.path
+        {
+            bail!(
+                "conflicting skills named {identity}: {} and {}",
+                previous.path.display(),
+                skill.path.display()
+            );
         }
     }
     let mut hooks = Vec::new();

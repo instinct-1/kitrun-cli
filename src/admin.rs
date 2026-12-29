@@ -103,15 +103,24 @@ pub fn check_root(root: &Path) -> Result<()> {
 }
 
 pub fn check_skill(dir: &Path) -> Result<()> {
+    if let Some(name) = native_name(dir)?
+        && contains(&name)
+    {
+        collision(&name, &dir.join("SKILL.md"))?;
+    }
+    Ok(())
+}
+
+pub fn native_name(dir: &Path) -> Result<Option<String>> {
     let file = dir.join("SKILL.md");
     if !file.is_file() {
-        return Ok(());
+        return Ok(None);
     }
     let document =
         fs::read_to_string(&file).with_context(|| format!("reading {}", file.display()))?;
     let mut lines = document.trim_start_matches('\u{feff}').lines();
     if !lines.next().is_some_and(|line| line.trim() == "---") {
-        return Ok(());
+        return Ok(None);
     }
     let mut frontmatter = String::new();
     let mut closed = false;
@@ -123,14 +132,15 @@ pub fn check_skill(dir: &Path) -> Result<()> {
         frontmatter.push_str(line);
         frontmatter.push('\n');
     }
-    if closed
-        && let Ok(value) = serde_yaml::from_str::<serde_yaml::Value>(&frontmatter)
-        && let Some(name) = value.get("name").and_then(|value| value.as_str())
-        && contains(name)
-    {
-        collision(name, &file)?;
-    }
-    Ok(())
+    Ok(closed
+        .then(|| serde_yaml::from_str::<serde_yaml::Value>(&frontmatter).ok())
+        .flatten()
+        .and_then(|value| {
+            value
+                .get("name")
+                .and_then(|name| name.as_str())
+                .map(str::to_owned)
+        }))
 }
 
 pub fn stage(plan: &mut crate::model::Plan, run: &Path) -> Result<()> {
