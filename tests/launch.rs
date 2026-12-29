@@ -1823,7 +1823,7 @@ exit 7
 }
 
 #[test]
-fn unidentified_kimi_launch_allows_existing_sessions_to_resume() {
+fn unidentified_kimi_launch_allows_existing_and_saved_sessions_to_resume() {
     let f = Fixture::new();
     f.ok(&["init"]);
     let existing = "session_existing";
@@ -1842,6 +1842,15 @@ fn unidentified_kimi_launch_allows_existing_sessions_to_resume() {
         "kimi",
         r#"#!/bin/sh
 [ "$1" != --session ] || exit 0
+case "$1" in
+    session_*)
+        session="$KIMI_CODE_HOME/sessions/workspace/$1"
+        mkdir -p "$session" || exit 1
+        printf '{"id":"%s","cwd":"%s"}' "$1" "$PWD" > "$session/state.json"
+        printf '{"session_id":"%s"}' "$1" > "${KIMI_CODE_HOME%/kimi-home}/kimi-session.json"
+        exit 0
+        ;;
+esac
 for fd in 3 4 5 6 7 8 9; do eval "exec $fd>&-"; done
 printf '%s' "${KIMI_CODE_HOME%/kimi-home}" > "$HOME/.kimi-run"
 mv "$HOME/.kimi-run" "$HOME/kimi-run"
@@ -1860,6 +1869,33 @@ touch "$HOME/native-exited"
     let run = PathBuf::from(fs::read_to_string(&marker).unwrap());
     f.ok(&["kimi", "--resume", existing, "--dry-run"]);
     f.ok(&["kimi", "--resume", existing]);
+
+    let first = "session_first_saved";
+    let second = "session_second_saved";
+    for id in [first, second] {
+        f.ok(&["kimi", "--", id]);
+        f.ok(&["kimi", "--resume", id, "--dry-run"]);
+        f.ok(&["kimi", "--resume", id]);
+    }
+    for args in [
+        &["kimi", "--resume"][..],
+        &["kimi", "--resume", "--dry-run"],
+    ] {
+        let mut picker = f
+            .command("repo", args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        picker.stdin.take().unwrap().write_all(b"1\n").unwrap();
+        let picked = picker.wait_with_output().unwrap();
+        assert!(
+            picked.status.success(),
+            "{}",
+            String::from_utf8_lossy(&picked.stderr)
+        );
+    }
     wrapper.kill().unwrap();
     wrapper.wait().unwrap();
     add_session(new);
@@ -1868,6 +1904,14 @@ touch "$HOME/native-exited"
     assert!(String::from_utf8_lossy(&blocked.stderr).contains("still active"));
     f.ok(&["kimi", "--resume", existing, "--dry-run"]);
 
+    fs::write(
+        run.join("kimi-session.json"),
+        json!({"session_id": new}).to_string(),
+    )
+    .unwrap();
+    let blocked = f.run(&["kimi", "--resume", new]);
+    assert!(!blocked.status.success());
+    assert!(String::from_utf8_lossy(&blocked.stderr).contains("still active"));
     fs::write(run.join("kimi-session.json"), "{").unwrap();
     fs::write(f.dir.join("exit-native"), "").unwrap();
     let exited = f.dir.join("native-exited");

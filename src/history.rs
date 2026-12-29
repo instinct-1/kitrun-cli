@@ -1001,6 +1001,13 @@ pub fn guard_resume(harness: &str, id: &str) -> Result<()> {
 }
 
 fn guard_resume_inner(harness: &str, id: &str, recover_idle: bool) -> Result<()> {
+    // Read the record before inspecting pending runs. A live Kimi monitor
+    // stages its exact ID before publishing history for that ID.
+    let saved_kimi = harness == "kimi"
+        && File::open(record_path(harness, id)?)
+            .ok()
+            .and_then(|file| serde_json::from_reader::<_, Record>(file).ok())
+            .is_some_and(|record| record.managed && record.harness == harness && record.id == id);
     let mut codex_rollout = None;
     for run in run_paths()? {
         let Some(mut pending) = Pending::read(&run)? else {
@@ -1062,13 +1069,14 @@ fn guard_resume_inner(harness: &str, id: &str, recover_idle: bool) -> Result<()>
             }
         }
         if !identified
-            && let Pending::New {
-                existing_kimi_sessions: Some(existing),
-                ..
-            } = &pending
-            && existing.contains(id)
+            && harness == "kimi"
+            && (saved_kimi
+                || matches!(
+                    &pending,
+                    Pending::New { existing_kimi_sessions: Some(existing), .. }
+                        if existing.contains(id)
+                ))
         {
-            // A fresh Kimi launch cannot create a session that already existed.
             continue;
         }
         bail!(
