@@ -1,6 +1,6 @@
-use crate::content_index::{ContentIndex, ContentKind};
 use anyhow::{Context, Result, bail};
 use std::{
+    collections::BTreeSet,
     env, fs,
     path::{Path, PathBuf},
 };
@@ -74,36 +74,61 @@ pub fn collision(name: &str, path: &Path) -> Result<()> {
 }
 
 pub fn check_root(root: &Path) -> Result<()> {
-    let index = ContentIndex::discover(root, ContentKind::Skill)?;
-    for relative in index.paths() {
-        let dir = root.join(relative);
-        let basename = relative.rsplit('/').next().unwrap();
-        if contains(basename) {
-            collision(basename, &dir)?;
+    fn visit(dir: &Path, ancestors: &mut BTreeSet<PathBuf>) -> Result<()> {
+        if !dir.is_dir() {
+            return Ok(());
         }
-        let file = dir.join("SKILL.md");
-        if !file.is_file() {
-            continue;
+        let canonical = fs::canonicalize(dir)?;
+        if !ancestors.insert(canonical.clone()) {
+            return Ok(());
         }
-        let document =
-            fs::read_to_string(&file).with_context(|| format!("reading {}", file.display()))?;
-        let mut lines = document.trim_start_matches('\u{feff}').lines();
-        if lines.next().is_some_and(|line| line.trim() == "---") {
-            for line in lines.take_while(|line| line.trim() != "---") {
-                // Include native names declared in front matter, even when
-                // the directory uses a different name.
-                if let Some(value) = line.strip_prefix("name:") {
-                    let name = value
-                        .split_ascii_whitespace()
-                        .next()
-                        .unwrap_or("")
-                        .trim_matches(['"', '\'']);
-                    if contains(name) {
-                        collision(name, &file)?;
-                    }
-                }
+        if dir.join("SKILL.md").is_file() {
+            if let Some(name) = dir.file_name().and_then(|name| name.to_str())
+                && contains(name)
+            {
+                collision(name, dir)?;
+            }
+            check_skill(dir)?;
+        }
+        for entry in fs::read_dir(dir).with_context(|| format!("reading {}", dir.display()))? {
+            let path = entry?.path();
+            if path.is_dir() {
+                visit(&path, ancestors)?;
             }
         }
+        ancestors.remove(&canonical);
+        Ok(())
+    }
+    visit(root, &mut BTreeSet::new())
+}
+
+pub fn check_skill(dir: &Path) -> Result<()> {
+    let file = dir.join("SKILL.md");
+    if !file.is_file() {
+        return Ok(());
+    }
+    let document =
+        fs::read_to_string(&file).with_context(|| format!("reading {}", file.display()))?;
+    let mut lines = document.trim_start_matches('\u{feff}').lines();
+    if !lines.next().is_some_and(|line| line.trim() == "---") {
+        return Ok(());
+    }
+    let mut frontmatter = String::new();
+    let mut closed = false;
+    for line in lines {
+        if line.trim() == "---" {
+            closed = true;
+            break;
+        }
+        frontmatter.push_str(line);
+        frontmatter.push('\n');
+    }
+    if closed
+        && let Ok(value) = serde_yaml::from_str::<serde_yaml::Value>(&frontmatter)
+        && let Some(name) = value.get("name").and_then(|value| value.as_str())
+        && contains(name)
+    {
+        collision(name, &file)?;
     }
     Ok(())
 }

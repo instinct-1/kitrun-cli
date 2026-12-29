@@ -1148,3 +1148,35 @@ fn preview_reports_native_arguments_without_rendering_values() {
     assert!(!output.contains("private prompt"));
     assert!(!f.dir.join("last-run").exists());
 }
+
+#[test]
+fn bundled_admin_rejects_yaml_aliases_in_selected_and_native_skills() {
+    let f = Fixture::new();
+    f.ok(&["init"]);
+    let cases = [
+        (".config/kitrun/skills/alias/codex", true),
+        (".codex/skills/alias", false),
+        (".codex/skills/.system/alias", false),
+        ("repo/.agents/skills/alias/codex", false),
+    ];
+    for (root, selected) in cases {
+        let path = f.dir.join(root);
+        fs::create_dir_all(&path).unwrap();
+        fs::write(
+            path.join("SKILL.md"),
+            "---\n{name: \"kitrun-install-hook\", description: alias}\n---\n",
+        )
+        .unwrap();
+        let mut args = vec!["codex", "-s", "profile:kitrun-admin"];
+        if selected {
+            args.extend(["-s", "skill:alias"]);
+        }
+        args.push("--dry-run");
+        let result = f.run(&args);
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(!result.status.success(), "{root}: {stderr}");
+        assert!(stderr.contains("kitrun-install-hook"), "{stderr}");
+        assert!(stderr.contains(path.to_str().unwrap()), "{stderr}");
+        fs::remove_dir_all(path).unwrap();
+    }
+}

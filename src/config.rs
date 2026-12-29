@@ -504,6 +504,9 @@ pub fn resolve(harness: &str, cwd: &Path, selection: &Selection) -> Result<Plan>
             }
         }
         if bundled_admin {
+            for skill in selected.values().filter(|skill| skill.origin != "built-in") {
+                crate::admin::check_skill(&skill.path)?;
+            }
             for name in crate::admin::names() {
                 if let Some(relative) = index.named(name).next() {
                     crate::admin::collision(name, &skills_dir.join(relative))?;
