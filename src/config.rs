@@ -532,6 +532,8 @@ pub fn resolve(harness: &str, cwd: &Path, selection: &Selection) -> Result<Plan>
     let manage_skills = chosen_skills.is_some() || selection.ignore_repo_skills;
     let chosen_hooks = selection.hooks.clone().or_else(|| hc.hooks.clone());
     let manage_hooks = chosen_hooks.is_some();
+    let skill_selectors = chosen_skills.as_ref().map(|choices| names(choices));
+    let native_roots = native_skill_roots(harness)?;
     let (grok_skills, grok_ignores) = if harness == "grok" && manage_skills {
         let config = crate::grok_skills::read_config(base_config.as_deref())?;
         let home = home()?;
@@ -540,18 +542,27 @@ pub fn resolve(harness: &str, cwd: &Path, selection: &Selection) -> Result<Plan>
             &config,
             &cwd,
             &home,
-            chosen_skills.is_some(),
+            skill_selectors.as_ref().is_some_and(Vec::is_empty),
             selection.ignore_repo_skills,
         )?;
+        let personal_roots = if skill_selectors
+            .as_ref()
+            .is_some_and(|choices| !choices.is_empty())
+        {
+            native_roots.as_slice()
+        } else {
+            &[]
+        };
         let ignores = crate::grok_skills::ignores(&config, &cwd, &home)?;
-        (crate::grok_skills::discover(&paths, &ignores)?, ignores)
+        (
+            crate::grok_skills::discover(&paths, personal_roots, &ignores)?,
+            ignores,
+        )
     } else {
         (vec![], vec![])
     };
     let mut selected = BTreeMap::<(String, PathBuf), Source>::new();
-    let native_roots = native_skill_roots(harness)?;
     let mut bundled_admin = false;
-    let skill_selectors = chosen_skills.as_ref().map(|choices| names(choices));
     if let Some(choices) = skill_selectors
         .as_ref()
         .filter(|choices| !choices.is_empty())
@@ -574,9 +585,15 @@ pub fn resolve(harness: &str, cwd: &Path, selection: &Selection) -> Result<Plan>
             valid_name(name)?;
             let profile = profiles_dir.join("skills").join(format!("{name}.jsonc"));
             let built_profile = name == crate::admin::PROFILE;
-            let personal = index.named(name).next().is_some()
-                || native_roots.iter().any(|r| r.join(name).is_dir())
-                || crate::admin::contains(name);
+            let native = if harness == "grok" {
+                grok_skills
+                    .iter()
+                    .any(|skill| crate::grok_skills::matches(skill, name))
+            } else {
+                native_roots.iter().any(|r| r.join(name).is_dir())
+            };
+            let personal =
+                index.named(name).next().is_some() || native || crate::admin::contains(name);
             if kind.is_empty() && personal && (profile.is_file() || built_profile) {
                 bail!("ambiguous {name}: use skill:{name} or profile:{name}");
             }
@@ -609,13 +626,26 @@ pub fn resolve(harness: &str, cwd: &Path, selection: &Selection) -> Result<Plan>
                 .unwrap_or(&selector)
                 .to_owned();
             valid_name(&name)?;
-            if let Some(p) = native_roots
+            if harness == "grok" {
+                let mut matches = grok_skills
+                    .iter()
+                    .filter(|skill| crate::grok_skills::matches(skill, &name))
+                    .peekable();
+                if matches.peek().is_some() {
+                    for skill in matches {
+                        selected.insert((skill.name.clone(), skill.path.clone()), skill.clone());
+                    }
+                    continue;
+                }
+            } else if let Some(p) = native_roots
                 .iter()
                 .map(|r| r.join(&name))
                 .find(|p| p.is_dir())
             {
                 add_skill(&mut selected, &name, p, "native")?;
-            } else if crate::admin::contains(&name) {
+                continue;
+            }
+            if crate::admin::contains(&name) {
                 let source = crate::admin::source(&name)?;
                 selected.insert((name, source.path.clone()), source);
             } else {
@@ -708,9 +738,13 @@ pub fn resolve(harness: &str, cwd: &Path, selection: &Selection) -> Result<Plan>
             }
         }
     }
-    if !grok_skills.is_empty() {
+    let grok_defaults = grok_skills
+        .into_iter()
+        .filter(|skill| skill_selectors.is_none() || skill.origin == "repository")
+        .collect::<Vec<_>>();
+    if !grok_defaults.is_empty() {
         // A configured path may also be discovered through a standard root.
-        let configured = grok_skills
+        let configured = grok_defaults
             .iter()
             .map(|skill| skill.path.join("SKILL.md").canonicalize())
             .collect::<std::io::Result<BTreeSet<_>>>()?;
@@ -725,7 +759,7 @@ pub fn resolve(harness: &str, cwd: &Path, selection: &Selection) -> Result<Plan>
         for key in duplicates {
             selected.remove(&key);
         }
-        for skill in grok_skills {
+        for skill in grok_defaults {
             if bundled_admin {
                 crate::admin::check_skill(&skill.path)?;
             }

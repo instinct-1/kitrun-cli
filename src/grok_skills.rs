@@ -70,35 +70,46 @@ pub(crate) fn ignores(config: &DocumentMut, cwd: &Path, home: &Path) -> Result<V
         .collect()
 }
 
-pub(crate) fn ignored(manifest: &Path, ignores: &[PathBuf]) -> Result<bool> {
+pub(crate) fn ignored(path: &Path, ignores: &[PathBuf]) -> Result<bool> {
     if ignores.is_empty() {
         return Ok(false);
     }
-    let path = manifest.canonicalize()?;
+    let path = path.canonicalize()?;
     Ok(ignores.iter().any(|ignore| path.starts_with(ignore)))
 }
 
-pub(crate) fn discover(roots: &[Root], ignores: &[PathBuf]) -> Result<Vec<Source>> {
+pub(crate) fn discover(
+    roots: &[Root],
+    personal_roots: &[PathBuf],
+    ignores: &[PathBuf],
+) -> Result<Vec<Source>> {
     let mut seen = BTreeSet::new();
     let mut skills = Vec::new();
-    for root in roots {
-        let mut pending = vec![root.path.clone()];
+    let roots = roots
+        .iter()
+        .map(|root| (&root.path, root.repository))
+        .chain(personal_roots.iter().map(|root| (root, false)));
+    for (root, repository) in roots {
+        let mut pending = vec![root.clone()];
+        let mut visited = BTreeSet::new();
         while let Some(path) = pending.pop() {
+            if !ignores.is_empty() && path.exists() && ignored(&path, ignores)? {
+                continue;
+            }
             if path.is_dir() {
+                if !visited.insert(path.canonicalize()?) {
+                    continue;
+                }
                 let mut children = Vec::new();
                 for entry in fs::read_dir(&path)
                     .with_context(|| format!("reading Grok skill path {}", path.display()))?
                 {
-                    let entry = entry?;
-                    if !entry.file_type()?.is_symlink() {
-                        children.push(entry.path());
-                    }
+                    children.push(entry?.path());
                 }
                 children.sort();
                 pending.extend(children.into_iter().rev());
             } else if path.file_name().is_some_and(|name| name == "SKILL.md")
                 && path.is_file()
-                && !ignored(&path, ignores)?
                 && seen.insert(path.canonicalize()?)
             {
                 let dir = path
@@ -109,17 +120,16 @@ pub(crate) fn discover(roots: &[Root], ignores: &[PathBuf]) -> Result<Vec<Source
                 skills.push(Source {
                     name,
                     path: dir.to_path_buf(),
-                    origin: if root.repository {
-                        "repository"
-                    } else {
-                        "native"
-                    }
-                    .into(),
+                    origin: if repository { "repository" } else { "native" }.into(),
                 });
             }
         }
     }
     Ok(skills)
+}
+
+pub(crate) fn matches(skill: &Source, name: &str) -> bool {
+    skill.name == name || skill.path.file_name().is_some_and(|folder| folder == name)
 }
 
 pub(crate) fn native_name(dir: &Path, fallback: &str) -> Result<String> {

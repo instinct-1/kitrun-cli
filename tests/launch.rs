@@ -1073,6 +1073,91 @@ fn grok_preserves_configured_roots_by_scope_on_launch_and_resume() {
 }
 
 #[test]
+fn grok_selects_personal_paths_by_folder_or_native_alias() {
+    let f = Fixture::new();
+    f.ok(&["init"]);
+    f.skill("custom", "on-disk");
+    fs::create_dir_all(f.dir.join(".grok")).unwrap();
+    f.skill("custom", "unselected");
+    f.skill("custom", "ignored");
+    f.skill("custom/on-disk", "nested-unselected");
+    f.skill("direct", "direct-entry");
+    f.skill("repo/.agents/skills", "repository");
+    fs::write(
+        f.dir.join("custom/on-disk/SKILL.md"),
+        "---\nname: Personal_Alias\ndescription: selected\n---\nTest",
+    )
+    .unwrap();
+    fs::write(
+        f.dir.join(".grok/config.toml"),
+        "[skills]\npaths = [\"~/custom\", \"~/direct/direct-entry/SKILL.md\"]\nignore = [\"~/custom/ignored\"]\n",
+    )
+    .unwrap();
+    fs::write(
+        f.dir
+            .join(".config/kitrun/profiles/skills/personal-alias.jsonc"),
+        r#"["direct-entry"]"#,
+    )
+    .unwrap();
+    f.script(
+        "grok",
+        r#"#!/bin/sh
+    [ -f "$GROK_HOME/kitrun-skills/personal-alias/SKILL.md" ] || exit 2
+    [ -f "$GROK_HOME/kitrun-skills/direct-entry/SKILL.md" ] || exit 3
+    [ ! -e "$GROK_HOME/kitrun-skills/unselected" ] || exit 4
+    cat "$GROK_HOME/config.toml"
+    "#,
+    );
+    let preview: Value = serde_json::from_str(&f.ok(&[
+        "grok",
+        "-s",
+        "on-disk,skill:personal-alias,profile:personal-alias",
+        "--dry-run",
+    ]))
+    .unwrap();
+    let skills = preview["skills"].as_array().unwrap();
+    assert_eq!(
+        skills
+            .iter()
+            .map(|skill| skill["name"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["direct-entry", "personal-alias", "repository"]
+    );
+    let overlay = f
+        .ok(&["grok", "-s", "on-disk,direct-entry"])
+        .parse::<toml_edit::DocumentMut>()
+        .unwrap();
+    let paths = overlay["skills"]["paths"].as_array().unwrap();
+    assert_eq!(paths.len(), 2);
+    for (path, name) in paths.iter().zip(["direct-entry", "personal-alias"]) {
+        assert!(
+            path.as_str()
+                .unwrap()
+                .ends_with(&format!("/kitrun-skills/{name}/SKILL.md"))
+        );
+    }
+    for (name, message) in [
+        ("personal-alias", "ambiguous personal-alias"),
+        ("ignored", "skill ignored not found"),
+    ] {
+        let output = f.run(&["grok", "-s", name, "--dry-run"]);
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains(message));
+    }
+    f.skill("repo/.agents/skills", "personal-alias");
+    let preview: Value =
+        serde_json::from_str(&f.ok(&["grok", "-s", "on-disk", "--dry-run"])).unwrap();
+    assert_eq!(preview["shadowedSkills"][0]["name"], "personal-alias");
+
+    // A malformed manifest in a discarded personal root cannot affect empty selection.
+    fs::write(f.dir.join("custom/unselected/SKILL.md"), [0xff]).unwrap();
+    let preview: Value = serde_json::from_str(&f.ok(&["grok", "--skills=", "--dry-run"])).unwrap();
+    let skills = preview["skills"].as_array().unwrap();
+    assert_eq!(skills.len(), 2);
+    assert!(skills.iter().all(|skill| skill["origin"] == "repository"));
+}
+
+#[test]
 fn grok_rejects_only_active_native_vendor_hook_conflicts() {
     let f = Fixture::new();
     f.ok(&["init"]);

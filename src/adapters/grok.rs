@@ -159,15 +159,14 @@ pub(super) fn prepare(
                 ignore.push(skill.path.to_string_lossy().as_ref());
             }
             let stage = dir.join("kitrun-skills");
-            for skill in plan
-                .skills
-                .iter()
-                .filter(|s| !matches!(s.origin.as_str(), "repository" | "native"))
-            {
+            for skill in plan.skills.iter().filter(|s| {
+                s.origin != "repository"
+                    && (s.origin != "native" || plan.selection.skills.is_some())
+            }) {
                 copy_skill(skill, &stage)?;
-            }
-            if stage.is_dir() {
-                paths.push(stage.to_string_lossy().as_ref());
+                // A staged skill can itself contain other skill directories.
+                let manifest = stage.join(&skill.name).join("SKILL.md");
+                paths.push(manifest.to_string_lossy().as_ref());
             }
             if plan.selection.skills.is_none() {
                 for folder in ["skills", "commands"] {
