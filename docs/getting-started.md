@@ -44,7 +44,7 @@ Download an archive and `SHA256SUMS` from [GitHub Releases](https://github.com/i
 For example, in the directory containing the Apple silicon archive and checksum file:
 
 ```sh
-archive=kitrun-v0.1.0-aarch64-apple-darwin.tar.gz
+archive=kitrun-v0.2.0-aarch64-apple-darwin.tar.gz
 grep -F "  $archive" SHA256SUMS | shasum -a 256 -c -
 tar -xzf "$archive"
 mkdir -p ~/.local/bin

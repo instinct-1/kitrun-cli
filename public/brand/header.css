@@ -2,6 +2,12 @@
   content: "kitrun";
 }
 
+@media (max-width: 600px) {
+  .summer-topbar__right a.summer-iconbtn[aria-label="GitHub"] {
+    display: inline-flex;
+  }
+}
+
 .summer-main > .summer-pageheader {
   margin-inline: 0;
   padding-inline: 0;
