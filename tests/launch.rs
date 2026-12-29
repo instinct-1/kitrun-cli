@@ -200,7 +200,7 @@ fn preview_identifies_native_model_and_missing_mappings_stop_before_helpers() {
     let alt = f.dir.join(".config/kitrun/alt.toml");
     fs::write(
         &alt,
-        "profile='custom'\nmodel='base'\n[profiles.custom]\nmodel='custom-model'\n",
+        "model='base'\n[profiles.custom]\nmodel='custom-model'\n",
     )
     .unwrap();
     f.settings(json!({"skillsDir":"skills", "profilesDir":"profiles",
@@ -211,7 +211,7 @@ fn preview_identifies_native_model_and_missing_mappings_stop_before_helpers() {
     }));
     f.script("helper", "#!/bin/sh\ntouch \"$HOME/helper-called\"\n");
     let v: Value = serde_json::from_str(&f.ok(&["codex", "--dry-run"])).unwrap();
-    assert_eq!(v["modelId"], "custom-model");
+    assert_eq!(v["modelId"], "base");
     assert_eq!(v["baseConfig"], alt.to_str().unwrap());
     assert_eq!(v["sources"]["model"], "native");
     let v: Value = serde_json::from_str(&f.ok(&[
@@ -1290,5 +1290,66 @@ fn bundled_admin_rejects_yaml_aliases_in_selected_and_native_skills() {
         assert!(stderr.contains("kitrun-install-hook"), "{stderr}");
         assert!(stderr.contains(path.to_str().unwrap()), "{stderr}");
         fs::remove_dir_all(path).unwrap();
+    }
+}
+
+#[test]
+fn codex_relocates_typed_paths_and_replaces_inline_hooks() {
+    let f = Fixture::new();
+    f.ok(&["init"]);
+    let base = f.dir.join(".config/kitrun");
+    fs::write(base.join("alt.toml"), "model_instructions_file='instructions.md'\njs_repl_node_module_dirs=['modules']\n[agents.helper]\nconfig_file='agent.toml'\n[[hooks.Stop]]\n[[hooks.Stop.hooks]]\ntype='command'\ncommand='old'\n").unwrap();
+    f.settings(json!({"skillsDir":"skills", "profilesDir":"profiles", "harnesses":{"codex":{"baseConfig":"alt.toml", "hooks":[]}}}));
+    f.codex_snapshot("");
+    f.ok(&["codex"]);
+    let config: toml_edit::DocumentMut = fs::read_to_string(f.dir.join("snapshot/config.toml"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_eq!(
+        config["model_instructions_file"].as_str().unwrap(),
+        base.join("instructions.md").to_str().unwrap()
+    );
+    assert_eq!(
+        config["js_repl_node_module_dirs"][0].as_str().unwrap(),
+        base.join("modules").to_str().unwrap()
+    );
+    assert_eq!(
+        config["agents"]["helper"]["config_file"].as_str().unwrap(),
+        base.join("agent.toml").to_str().unwrap()
+    );
+    assert!(config.get("hooks").and_then(|h| h.get("Stop")).is_none());
+}
+
+#[test]
+fn codex_shares_new_and_existing_history_and_auth_paths() {
+    let f = Fixture::new();
+    f.ok(&["init"]);
+    f.codex_snapshot(
+        "printf first >> \"$CODEX_HOME/history.jsonl\"\nprintf auth > \"$CODEX_HOME/auth.json\"",
+    );
+    f.ok(&["codex"]);
+    f.codex_snapshot("printf second >> \"$CODEX_HOME/history.jsonl\"\ntest \"$(cat \"$CODEX_HOME/auth.json\")\" = auth");
+    f.ok(&["codex"]);
+    assert_eq!(
+        fs::read_to_string(f.dir.join(".codex/history.jsonl")).unwrap(),
+        "firstsecond"
+    );
+    assert_eq!(
+        fs::read_to_string(f.dir.join(".codex/auth.json")).unwrap(),
+        "auth"
+    );
+}
+
+#[test]
+fn codex_rejects_legacy_profile_in_preview_and_launch() {
+    let f = Fixture::new();
+    f.ok(&["init"]);
+    fs::create_dir_all(f.dir.join(".codex")).unwrap();
+    fs::write(f.dir.join(".codex/config.toml"), "profile='old'\n").unwrap();
+    for args in [&["codex", "--dry-run"][..], &["codex"][..]] {
+        let output = f.run(args);
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("legacy profile"));
     }
 }

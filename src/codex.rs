@@ -189,6 +189,27 @@ fn launch_config(plan: &Plan) -> Result<DocumentMut> {
             .with_context(|| format!("Parsing {}", path.display()))?,
         None => DocumentMut::new(),
     };
+    if doc.get("profile").is_some() {
+        bail!(
+            "Codex 0.180.0 does not support the legacy profile setting; use native --profile instead"
+        );
+    }
+    if let Some(path) = &plan.base_config {
+        let base = path
+            .parent()
+            .context("Codex config has no parent directory")?;
+        resolve_config_paths(&mut doc, base)?;
+    }
+    if plan.manage_hooks
+        && let Some(hooks) = doc.get_mut("hooks").and_then(Item::as_table_like_mut)
+    {
+        let keys: Vec<_> = hooks.iter().map(|(key, _)| key.to_owned()).collect();
+        for key in keys {
+            if key != "state" {
+                hooks.remove(&key);
+            }
+        }
+    }
     if let Some(model) = &plan.model_id {
         doc["model"] = value(model.as_str());
     }
@@ -213,6 +234,56 @@ fn launch_config(plan: &Plan) -> Result<DocumentMut> {
     Ok(doc)
 }
 
+// These are the AbsolutePathBuf fields in the pinned Codex 0.180.0 config schema.
+fn resolve_config_paths(doc: &mut DocumentMut, base: &Path) -> Result<()> {
+    fn resolve(item: &mut Item, base: &Path, keys: &[&str]) -> Result<()> {
+        let Some(table) = item.as_table_like_mut() else {
+            return Ok(());
+        };
+        for key in keys {
+            if let Some(item) = table.get_mut(key) {
+                if let Some(path) = item.as_str() {
+                    if !path.starts_with('~') && !Path::new(path).is_absolute() {
+                        *item = value(base.join(path).to_string_lossy().as_ref());
+                    }
+                } else if let Some(array) = item.as_array_mut() {
+                    for entry in array.iter_mut() {
+                        if let Some(path) = entry.as_str()
+                            && !path.starts_with('~')
+                            && !Path::new(path).is_absolute()
+                        {
+                            *entry =
+                                toml_edit::Value::from(base.join(path).to_string_lossy().as_ref());
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+    let keys = [
+        "model_instructions_file",
+        "js_repl_node_path",
+        "js_repl_node_module_dirs",
+        "sqlite_home",
+        "log_dir",
+        "model_catalog_json",
+        "experimental_compact_prompt_file",
+    ];
+    resolve(doc.as_item_mut(), base, &keys)?;
+    if let Some(profiles) = doc.get_mut("profiles").and_then(Item::as_table_like_mut) {
+        for (_, profile) in profiles.iter_mut() {
+            resolve(profile, base, &keys)?;
+        }
+    }
+    if let Some(agents) = doc.get_mut("agents").and_then(Item::as_table_like_mut) {
+        for (_, agent) in agents.iter_mut() {
+            resolve(agent, base, &["config_file"])?;
+        }
+    }
+    Ok(())
+}
+
 pub fn prepare(cmd: &mut Command, plan: &Plan, run: &Path) -> Result<()> {
     let home = PathBuf::from(env::var_os("HOME").context("HOME is unset")?);
     let native = env::var_os("CODEX_HOME")
@@ -222,9 +293,13 @@ pub fn prepare(cmd: &mut Command, plan: &Plan, run: &Path) -> Result<()> {
         bail!("The Codex launch home must be private to this session");
     }
     let mut doc = launch_config(plan)?;
-    // Keep authentication and installed extensions under their native owner.
+    // Codex follows these links when appending history and atomically replacing auth.
+    fs::create_dir_all(&native)?;
+    for name in ["auth.json", "history.jsonl"] {
+        symlink(native.join(name), run.join(name))?;
+    }
+    // Keep installed extensions under their native owner.
     for name in [
-        "auth.json",
         "agents",
         "plugins",
         ".credentials",

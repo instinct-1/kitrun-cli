@@ -259,14 +259,7 @@ fn run() -> Result<i32> {
             && let Some(path) = &plan.base_config
         {
             let config = fs::read_to_string(path)?.parse::<toml_edit::DocumentMut>()?;
-            let profile_model = config
-                .get("profile")
-                .and_then(|v| v.as_str())
-                .and_then(|name| config.get("profiles")?.get(name)?.get("model"));
-            if let Some(model) = profile_model
-                .or_else(|| config.get("model"))
-                .and_then(|v| v.as_str())
-            {
+            if let Some(model) = config.get("model").and_then(|v| v.as_str()) {
                 preview["modelId"] = serde_json::json!(model);
             }
         }
