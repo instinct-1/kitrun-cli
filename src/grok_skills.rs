@@ -1,0 +1,167 @@
+use crate::model::Source;
+use anyhow::{Context, Result};
+use std::{
+    collections::BTreeSet,
+    fs,
+    path::{Component, Path, PathBuf},
+};
+use toml_edit::DocumentMut;
+
+pub(crate) fn read_config(path: Option<&Path>) -> Result<DocumentMut> {
+    match path {
+        Some(path) => fs::read_to_string(path)?
+            .parse::<DocumentMut>()
+            .with_context(|| format!("parsing Grok base configuration {}", path.display())),
+        None => Ok(DocumentMut::new()),
+    }
+}
+
+pub(crate) struct Root {
+    pub raw: String,
+    path: PathBuf,
+    repository: bool,
+}
+
+pub(crate) fn paths(
+    config: &DocumentMut,
+    cwd: &Path,
+    home: &Path,
+    replace_personal: bool,
+    ignore_repository: bool,
+) -> Result<Vec<Root>> {
+    let mut result = Vec::new();
+    let Some(paths) = config
+        .get("skills")
+        .and_then(|v| v.get("paths"))
+        .and_then(|v| v.as_array())
+    else {
+        return Ok(result);
+    };
+    let cwd = cwd.canonicalize()?;
+    let root = crate::history::worktree(&cwd)?;
+    for item in paths {
+        let raw = item.as_str().context("Grok skill paths must be strings")?;
+        let path = expand(raw, &cwd, home);
+        let repository = resolve_skill_path(&path)?.starts_with(&root);
+        if (repository && !ignore_repository) || (!repository && !replace_personal) {
+            result.push(Root {
+                raw: raw.into(),
+                path,
+                repository,
+            });
+        }
+    }
+    Ok(result)
+}
+
+pub(crate) fn ignores(config: &DocumentMut, cwd: &Path, home: &Path) -> Result<Vec<PathBuf>> {
+    config
+        .get("skills")
+        .and_then(|v| v.get("ignore"))
+        .and_then(|v| v.as_array())
+        .into_iter()
+        .flatten()
+        .map(|item| {
+            let raw = item
+                .as_str()
+                .context("Grok skill ignores must be strings")?;
+            resolve_skill_path(&expand(raw, cwd, home))
+        })
+        .collect()
+}
+
+pub(crate) fn ignored(manifest: &Path, ignores: &[PathBuf]) -> Result<bool> {
+    if ignores.is_empty() {
+        return Ok(false);
+    }
+    let path = manifest.canonicalize()?;
+    Ok(ignores.iter().any(|ignore| path.starts_with(ignore)))
+}
+
+pub(crate) fn discover(roots: &[Root], ignores: &[PathBuf]) -> Result<Vec<Source>> {
+    let mut seen = BTreeSet::new();
+    let mut skills = Vec::new();
+    for root in roots {
+        let mut pending = vec![root.path.clone()];
+        while let Some(path) = pending.pop() {
+            if path.is_dir() {
+                let mut children = Vec::new();
+                for entry in fs::read_dir(&path)
+                    .with_context(|| format!("reading Grok skill path {}", path.display()))?
+                {
+                    let entry = entry?;
+                    if !entry.file_type()?.is_symlink() {
+                        children.push(entry.path());
+                    }
+                }
+                children.sort();
+                pending.extend(children.into_iter().rev());
+            } else if path.file_name().is_some_and(|name| name == "SKILL.md")
+                && path.is_file()
+                && !ignored(&path, ignores)?
+                && seen.insert(path.canonicalize()?)
+            {
+                let dir = path
+                    .parent()
+                    .context("Grok skill manifest has no directory")?;
+                let name = crate::admin::native_name(dir)?.unwrap_or_else(|| {
+                    dir.file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned()
+                });
+                skills.push(Source {
+                    name,
+                    path: dir.to_path_buf(),
+                    origin: if root.repository {
+                        "repository"
+                    } else {
+                        "native"
+                    }
+                    .into(),
+                });
+            }
+        }
+    }
+    Ok(skills)
+}
+
+fn expand(raw: &str, cwd: &Path, home: &Path) -> PathBuf {
+    if raw == "~" {
+        home.to_path_buf()
+    } else if let Some(rest) = raw.strip_prefix("~/") {
+        home.join(rest)
+    } else {
+        cwd.join(raw)
+    }
+}
+
+fn resolve_skill_path(path: &Path) -> Result<PathBuf> {
+    match path.canonicalize() {
+        Ok(resolved) => return Ok(resolved),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            return Err(error)
+                .with_context(|| format!("Resolving Grok skill path {}", path.display()));
+        }
+    }
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                normalized.pop();
+            }
+            other => normalized.push(other.as_os_str()),
+        }
+    }
+    let mut existing = normalized.as_path();
+    while !existing.exists() {
+        existing = existing
+            .parent()
+            .context("Grok skill path has no existing ancestor")?;
+    }
+    Ok(existing
+        .canonicalize()?
+        .join(normalized.strip_prefix(existing)?))
+}

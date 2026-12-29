@@ -945,13 +945,16 @@ fn grok_preserves_configured_roots_by_scope_on_launch_and_resume() {
     fs::create_dir_all(repo.join("sub")).unwrap();
     let absolute = repo.join("absolute-skills");
     let personal = f.dir.join("outside-skills");
-    for path in [
-        repo.join("relative-skills"),
-        absolute.clone(),
-        personal.clone(),
-    ] {
-        fs::create_dir_all(path).unwrap();
-    }
+    f.skill("repo/relative-skills/nested", "relative");
+    f.skill("repo/relative-skills", "ignored");
+    f.skill("repo/absolute-skills", "on-disk-folder");
+    fs::write(
+        absolute.join("on-disk-folder/SKILL.md"),
+        "---\nname: absolute-alias\ndescription: custom name\n---\nTest",
+    )
+    .unwrap();
+    f.skill("outside-skills", "personal");
+    f.skill(".config/kitrun/skills", "absolute-alias");
     let id = "00000000-0000-4000-9000-000000000112";
     let session = f.dir.join(".grok/sessions/fixture").join(id);
     fs::create_dir_all(&session).unwrap();
@@ -964,27 +967,54 @@ fn grok_preserves_configured_roots_by_scope_on_launch_and_resume() {
     fs::write(
         f.dir.join(".grok/config.toml"),
         format!(
-            "[skills]\npaths = [\"../relative-skills\", {:?}, {:?}]\n",
-            absolute.to_str().unwrap(),
+            "[skills]\npaths = [\"../relative-skills\", {:?}, {:?}]\nignore = [\"../relative-skills/ignored/SKILL.md\"]\n",
+            absolute.join("on-disk-folder/SKILL.md").to_str().unwrap(),
             personal.to_str().unwrap()
         ),
     )
     .unwrap();
-    f.script("grok", "#!/bin/sh\ncat \"$GROK_HOME/config.toml\"\n");
+    f.script(
+        "grok",
+        r#"#!/bin/sh
+    while [ "$#" -gt 0 ]; do
+        if [ "$1" = "--system-prompt-file" ]; then
+            cp "$2" "$HOME/resume-prompt" || exit 1
+            shift
+        fi
+        shift
+    done
+    cat "$GROK_HOME/config.toml"
+    "#,
+    );
     for resume in [
         vec!["grok"],
         vec!["grok", "--resume", id, "--reset", "skills,repo-skills"],
     ] {
-        for (options, expected) in [
+        for (options, expected, expected_skills, scope) in [
             (
-                &["--skills="][..],
-                vec!["../relative-skills", absolute.to_str().unwrap()],
+                &["--skills=absolute-alias"][..],
+                vec![
+                    "../relative-skills".to_owned(),
+                    absolute
+                        .join("on-disk-folder/SKILL.md")
+                        .to_string_lossy()
+                        .into_owned(),
+                ],
+                vec!["absolute-alias", "relative"],
+                "repository",
             ),
             (
                 &["--ignore", "repo-skills"][..],
-                vec![personal.to_str().unwrap()],
+                vec![personal.to_string_lossy().into_owned()],
+                vec!["personal"],
+                "native",
             ),
-            (&["--skills=", "--ignore", "repo-skills"][..], vec![]),
+            (
+                &["--skills=", "--ignore", "repo-skills"][..],
+                vec![],
+                vec![],
+                "",
+            ),
         ] {
             let args = [resume.as_slice(), options].concat();
             let preview = f.at("repo/sub", &[args.as_slice(), &["--dry-run"]].concat());
@@ -993,6 +1023,16 @@ fn grok_preserves_configured_roots_by_scope_on_launch_and_resume() {
                 "{}",
                 String::from_utf8_lossy(&preview.stderr)
             );
+            let preview: Value = serde_json::from_slice(&preview.stdout).unwrap();
+            let skills = preview["skills"].as_array().unwrap();
+            assert_eq!(
+                skills
+                    .iter()
+                    .map(|skill| skill["name"].as_str().unwrap())
+                    .collect::<Vec<_>>(),
+                expected_skills
+            );
+            assert!(skills.iter().all(|skill| skill["origin"] == scope));
             let launch = f.at("repo/sub", &args);
             assert!(
                 launch.status.success(),
@@ -1010,6 +1050,22 @@ fn grok_preserves_configured_roots_by_scope_on_launch_and_resume() {
                 .map(|entry| entry.as_str().unwrap())
                 .collect();
             assert_eq!(found, expected);
+            if resume.contains(&"--resume") {
+                let prompt = fs::read_to_string(f.dir.join("resume-prompt")).unwrap();
+                for skill in skills {
+                    let path = Path::new(skill["path"].as_str().unwrap()).join("SKILL.md");
+                    assert!(
+                        prompt.contains(&format!(
+                            "{}: {}",
+                            skill["name"].as_str().unwrap(),
+                            path.display()
+                        )),
+                        "{prompt}"
+                    );
+                }
+                assert!(!prompt.contains("ignored/SKILL.md"));
+                assert!(!prompt.contains(".config/kitrun/skills/absolute-alias"));
+            }
         }
     }
 }

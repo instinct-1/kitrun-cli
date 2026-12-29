@@ -532,6 +532,22 @@ pub fn resolve(harness: &str, cwd: &Path, selection: &Selection) -> Result<Plan>
     let manage_skills = chosen_skills.is_some() || selection.ignore_repo_skills;
     let chosen_hooks = selection.hooks.clone().or_else(|| hc.hooks.clone());
     let manage_hooks = chosen_hooks.is_some();
+    let (grok_skills, grok_ignores) = if harness == "grok" && manage_skills {
+        let config = crate::grok_skills::read_config(base_config.as_deref())?;
+        let home = home()?;
+        let cwd = cwd.canonicalize()?;
+        let paths = crate::grok_skills::paths(
+            &config,
+            &cwd,
+            &home,
+            chosen_skills.is_some(),
+            selection.ignore_repo_skills,
+        )?;
+        let ignores = crate::grok_skills::ignores(&config, &cwd, &home)?;
+        (crate::grok_skills::discover(&paths, &ignores)?, ignores)
+    } else {
+        (vec![], vec![])
+    };
     let mut selected = BTreeMap::<(String, PathBuf), Source>::new();
     let native_roots = native_skill_roots(harness)?;
     let mut bundled_admin = false;
@@ -628,7 +644,9 @@ pub fn resolve(harness: &str, cwd: &Path, selection: &Selection) -> Result<Plan>
         let mut directories = BTreeSet::new();
         for root in native_roots {
             for (name, path) in list_skills(&root)? {
-                if !directories.insert(name.clone()) {
+                if crate::grok_skills::ignored(&path.join("SKILL.md"), &grok_ignores)?
+                    || !directories.insert(name.clone())
+                {
                     continue;
                 }
                 selected.insert(
@@ -669,6 +687,9 @@ pub fn resolve(harness: &str, cwd: &Path, selection: &Selection) -> Result<Plan>
                     continue;
                 }
                 for (name, path) in list_skills(&ancestor.join(dir))? {
+                    if crate::grok_skills::ignored(&path.join("SKILL.md"), &grok_ignores)? {
+                        continue;
+                    }
                     let source = Source {
                         name: name.clone(),
                         path,
@@ -685,6 +706,30 @@ pub fn resolve(harness: &str, cwd: &Path, selection: &Selection) -> Result<Plan>
                     selected.insert((name, source.path.clone()), source);
                 }
             }
+        }
+    }
+    if !grok_skills.is_empty() {
+        // A configured path may also be discovered through a standard root.
+        let configured = grok_skills
+            .iter()
+            .map(|skill| skill.path.join("SKILL.md").canonicalize())
+            .collect::<std::io::Result<BTreeSet<_>>>()?;
+        let mut duplicates = Vec::new();
+        for (key, skill) in &selected {
+            if matches!(skill.origin.as_str(), "native" | "repository")
+                && configured.contains(&skill.path.join("SKILL.md").canonicalize()?)
+            {
+                duplicates.push(key.clone());
+            }
+        }
+        for key in duplicates {
+            selected.remove(&key);
+        }
+        for skill in grok_skills {
+            if bundled_admin {
+                crate::admin::check_skill(&skill.path)?;
+            }
+            selected.insert((skill.name.clone(), skill.path.clone()), skill);
         }
     }
     if manage_skills {

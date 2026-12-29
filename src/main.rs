@@ -3,6 +3,7 @@ mod admin;
 mod codex;
 mod config;
 mod content_index;
+mod grok_skills;
 mod history;
 mod model;
 mod run_files;

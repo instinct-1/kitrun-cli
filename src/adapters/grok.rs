@@ -5,10 +5,10 @@ use serde_json::json;
 use std::{
     env, fs,
     os::unix::fs::symlink,
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
     process::Command,
 };
-use toml_edit::{Array, DocumentMut, Item, value};
+use toml_edit::{DocumentMut, Item, value};
 
 pub(super) fn prepare(
     command: &mut Command,
@@ -113,7 +113,15 @@ pub(super) fn prepare(
             }
         }
         if plan.manage_skills {
-            let mut paths = selected_skill_paths(&config, plan, &home)?;
+            let configured = crate::grok_skills::paths(
+                &config,
+                &plan.cwd,
+                &home,
+                plan.selection.skills.is_some(),
+                plan.selection.ignore_repo_skills,
+            )?;
+            let mut paths =
+                toml_edit::Array::from_iter(configured.iter().map(|root| root.raw.as_str()));
             let mut ignore = config
                 .get("skills")
                 .and_then(|table| table.get("ignore"))
@@ -151,7 +159,11 @@ pub(super) fn prepare(
                 ignore.push(skill.path.to_string_lossy().as_ref());
             }
             let stage = dir.join("kitrun-skills");
-            for skill in plan.skills.iter().filter(|s| s.origin != "repository") {
+            for skill in plan
+                .skills
+                .iter()
+                .filter(|s| !matches!(s.origin.as_str(), "repository" | "native"))
+            {
                 copy_skill(skill, &stage)?;
             }
             if stage.is_dir() {
@@ -190,72 +202,6 @@ pub(super) fn prepare(
     Ok(())
 }
 
-fn selected_skill_paths(config: &DocumentMut, plan: &Plan, home: &Path) -> Result<Array> {
-    let mut result = Array::new();
-    let Some(paths) = config
-        .get("skills")
-        .and_then(|v| v.get("paths"))
-        .and_then(|v| v.as_array())
-    else {
-        return Ok(result);
-    };
-    let cwd = plan.cwd.canonicalize()?;
-    let root = crate::history::worktree(&cwd)?;
-    for item in paths {
-        let path = item.as_str().context("Grok skill paths must be strings")?;
-        let expanded = if path == "~" {
-            home.to_path_buf()
-        } else if let Some(rest) = path.strip_prefix("~/") {
-            home.join(rest)
-        } else {
-            PathBuf::from(path)
-        };
-        let absolute = if expanded.is_absolute() {
-            expanded
-        } else {
-            cwd.join(expanded)
-        };
-        let resolved = resolve_skill_path(&absolute)?;
-        let repository = resolved.starts_with(&root);
-        if (repository && !plan.selection.ignore_repo_skills)
-            || (!repository && plan.selection.skills.is_none())
-        {
-            result.push(path);
-        }
-    }
-    Ok(result)
-}
-
-fn resolve_skill_path(path: &Path) -> Result<PathBuf> {
-    match path.canonicalize() {
-        Ok(resolved) => return Ok(resolved),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => {
-            return Err(error)
-                .with_context(|| format!("Resolving Grok skill path {}", path.display()));
-        }
-    }
-    let mut normalized = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                normalized.pop();
-            }
-            other => normalized.push(other.as_os_str()),
-        }
-    }
-    let mut existing = normalized.as_path();
-    while !existing.exists() {
-        existing = existing
-            .parent()
-            .context("Grok skill path has no existing ancestor")?;
-    }
-    Ok(existing
-        .canonicalize()?
-        .join(normalized.strip_prefix(existing)?))
-}
-
 pub(super) fn validate(plan: &Plan, resume_id: Option<&str>) -> Result<()> {
     let provider = plan
         .provider
@@ -263,12 +209,6 @@ pub(super) fn validate(plan: &Plan, resume_id: Option<&str>) -> Result<()> {
         .filter(|p| !matches!(*p, "xai" | "grok"));
     let config = launch_config(plan, provider)?;
     let native = crate::config::grok_home()?;
-    if plan.manage_skills {
-        let home = env::var_os("HOME")
-            .map(PathBuf::from)
-            .context("HOME is unset")?;
-        selected_skill_paths(&config, plan, &home)?;
-    }
     if plan.manage_hooks {
         let home = env::var_os("HOME")
             .map(PathBuf::from)
@@ -366,12 +306,7 @@ fn launch_config(plan: &Plan, custom_provider: Option<&str>) -> Result<DocumentM
             "Grok target regions must be configured in the native provider endpoint (got {region})"
         );
     }
-    let mut config = match &plan.base_config {
-        Some(path) => fs::read_to_string(path)?
-            .parse::<DocumentMut>()
-            .with_context(|| format!("parsing Grok base configuration {}", path.display()))?,
-        None => DocumentMut::new(),
-    };
+    let mut config = crate::grok_skills::read_config(plan.base_config.as_deref())?;
     if plan.manage_skills {
         toml_table(&mut config["skills"], "skills")?;
     }
