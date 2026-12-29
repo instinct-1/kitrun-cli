@@ -1900,7 +1900,7 @@ fn repository_shadows_all_same_folder_personal_skills_before_collision_check() {
 }
 
 #[test]
-fn installer_hidden_staging_is_invisible_and_publication_can_invalidate_selectors() {
+fn installer_external_staging_is_invisible_and_publication_can_invalidate_selectors() {
     let f = Fixture::new();
     f.ok(&["init"]);
     let profiles = f.dir.join(".config/kitrun/profiles");
@@ -1927,23 +1927,20 @@ fn installer_hidden_staging_is_invisible_and_publication_can_invalidate_selector
     ];
     let before_glob: Value = serde_json::from_str(&f.ok(&broad)).unwrap();
 
-    f.skill(".config/kitrun/skills/work", ".staged");
-    let staged_hook = profiles.join("hooks/work/.staged/codex");
+    f.skill(".config/kitrun/offline", "new");
+    let staged_hook = f.dir.join(".config/kitrun/offline/hook/codex");
     fs::create_dir_all(&staged_hook).unwrap();
     fs::write(staged_hook.join("hooks.json"), r#"{"hooks":{}}"#).unwrap();
-    fs::write(profiles.join("instructions/work/.staged.md"), "staged").unwrap();
+    fs::write(f.dir.join(".config/kitrun/offline/new.md"), "staged").unwrap();
     let paused: Value = serde_json::from_str(&f.ok(&broad)).unwrap();
     assert_eq!(before_glob, paused);
     let paused_default: Value = serde_json::from_str(&f.ok(&["codex", "--dry-run"])).unwrap();
     assert_eq!(before, paused_default);
 
     for (staged, published) in [
-        ("skills/work/.staged", "skills/work/new"),
-        ("profiles/hooks/work/.staged", "profiles/hooks/work/new"),
-        (
-            "profiles/instructions/work/.staged.md",
-            "profiles/instructions/work/new.md",
-        ),
+        ("offline/new", "skills/work/new"),
+        ("offline/hook", "profiles/hooks/work/new"),
+        ("offline/new.md", "profiles/instructions/work/new.md"),
     ] {
         fs::rename(
             f.dir.join(".config/kitrun").join(staged),
