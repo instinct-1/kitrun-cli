@@ -367,23 +367,34 @@ fn picker_reloads_selection_after_an_intervening_resume() {
     f.skill(".config/kitrun/skills", "first");
     f.skill(".config/kitrun/skills", "second");
     f.codex_snapshot("");
-    f.ok(&["codex", "--resume", id, "-s", "first"]);
-    let mut picker = f
-        .command("repo", &["codex", "--resume"])
-        .stdin(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut stderr = BufReader::new(picker.stderr.take().unwrap());
-    let mut prompt = Vec::new();
-    stderr.read_until(b']', &mut prompt).unwrap();
-    assert!(String::from_utf8_lossy(&prompt).contains("Select a conversation"));
-    f.ok(&["codex", "--resume", id, "-s", "second"]);
-    picker.stdin.take().unwrap().write_all(b"1\n").unwrap();
-    assert!(picker.wait().unwrap().success());
-    let later: Value =
-        serde_json::from_str(&f.ok(&["codex", "--resume", id, "--dry-run"])).unwrap();
-    assert_eq!(later["skills"][0]["name"], "second");
+    for dry_run in [false, true] {
+        f.ok(&["codex", "--resume", id, "-s", "first"]);
+        let mut args = vec!["codex", "--resume"];
+        if dry_run {
+            args.push("--dry-run");
+        }
+        let mut picker = f
+            .command("repo", &args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stderr = BufReader::new(picker.stderr.take().unwrap());
+        let mut prompt = Vec::new();
+        stderr.read_until(b']', &mut prompt).unwrap();
+        assert!(String::from_utf8_lossy(&prompt).contains("Select a conversation"));
+        f.ok(&["codex", "--resume", id, "-s", "second"]);
+        picker.stdin.take().unwrap().write_all(b"1\n").unwrap();
+        let output = picker.wait_with_output().unwrap();
+        assert!(output.status.success());
+        let later = f.ok(&["codex", "--resume", id, "--dry-run"]);
+        if dry_run {
+            assert_eq!(output.stdout, later.as_bytes());
+        }
+        let plan: Value = serde_json::from_str(&later).unwrap();
+        assert_eq!(plan["skills"][0]["name"], "second");
+    }
 }
 
 #[test]

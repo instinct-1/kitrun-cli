@@ -837,11 +837,27 @@ fn run_paths() -> Result<Vec<PathBuf>> {
 }
 
 pub fn preview_resume(harness: &str, cwd: &Path, id: Option<&str>) -> Result<Record> {
-    // Include recoverable selections in the picker without changing saved history.
+    let selected;
+    let id = match id {
+        Some(id) => id,
+        None => {
+            let recovered = preview_recoveries(harness, None)?;
+            selected = lookup_with_recovery(harness, cwd, None, &recovered)?;
+            &selected.id
+        }
+    };
+    // The picker may have been open while another resume changed the selection.
+    let _lock = existing_lock(harness, id)?;
+    guard_resume_inner(harness, id, false)?;
+    let recovered = preview_recoveries(harness, Some(id))?;
+    lookup_with_recovery(harness, cwd, Some(id), &recovered)
+}
+
+fn preview_recoveries(harness: &str, locked_id: Option<&str>) -> Result<HashMap<String, Record>> {
     let mut recovered = HashMap::new();
     for run in run_paths()? {
         if has_pending(&run)
-            && let Err(error) = preview_recovery(&run, harness, id, &mut recovered)
+            && let Err(error) = preview_recovery(&run, harness, locked_id, &mut recovered)
         {
             eprintln!(
                 "Could not read pending history in {}: {error:#}",
@@ -849,10 +865,7 @@ pub fn preview_resume(harness: &str, cwd: &Path, id: Option<&str>) -> Result<Rec
             );
         }
     }
-    let record = lookup_with_recovery(harness, cwd, id, &recovered)?;
-    let _lock = existing_lock(harness, &record.id)?;
-    guard_resume_inner(harness, &record.id, false)?;
-    Ok(record)
+    Ok(recovered)
 }
 
 fn preview_recovery(
@@ -876,8 +889,13 @@ fn preview_recovery(
     if id.is_some_and(|id| id != pending_id) {
         return Ok(());
     }
-    let Ok(_lock) = existing_lock(harness, pending_id) else {
-        return Ok(());
+    let _lock = if id.is_none() {
+        let Ok(lock) = existing_lock(harness, pending_id) else {
+            return Ok(());
+        };
+        lock
+    } else {
+        None
     };
     if let Some(record) = pending.record(false)? {
         recovered.insert(record.id.clone(), record);
