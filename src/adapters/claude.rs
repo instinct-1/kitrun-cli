@@ -2,7 +2,12 @@ use super::{copy_skill, hooks, instructions};
 use crate::model::Plan;
 use anyhow::{Context, Result, bail};
 use serde_json::{Map, Value, json};
-use std::{fs, os::unix::fs::symlink, path::Path, process::Command};
+use std::{
+    fs,
+    os::unix::fs::symlink,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 pub(super) fn prepare(
     command: &mut Command,
@@ -11,7 +16,12 @@ pub(super) fn prepare(
     resume_id: Option<&str>,
     new_id: Option<&str>,
 ) -> Result<()> {
-    let (native, isolate_user, settings, excluded) = launch_settings(command, plan)?;
+    let LaunchSettings {
+        native,
+        isolate_user,
+        settings,
+        excluded,
+    } = launch_settings(command, plan)?;
     let stage = run_dir.join("claude-content");
     if isolate_user {
         // Keep the real Claude home for keychain sign-in, session history, and
@@ -83,10 +93,14 @@ pub(super) fn validate(plan: &Plan) -> Result<()> {
     Ok(())
 }
 
-fn launch_settings(
-    command: &mut Command,
-    plan: &Plan,
-) -> Result<(std::path::PathBuf, bool, Map<String, Value>, Vec<String>)> {
+struct LaunchSettings {
+    native: PathBuf,
+    isolate_user: bool,
+    settings: Map<String, Value>,
+    excluded: Vec<String>,
+}
+
+fn launch_settings(command: &mut Command, plan: &Plan) -> Result<LaunchSettings> {
     if let Some(provider) = &plan.provider {
         let flag = match provider.as_str() {
             "amazon-bedrock-runtime" => Some("CLAUDE_CODE_USE_BEDROCK"),
@@ -137,11 +151,9 @@ fn launch_settings(
             settings = base;
         }
     }
-    if isolate_user {
-        if plan.manage_hooks {
-            settings.insert("disableAllHooks".into(), Value::Bool(false));
-            settings.insert("hooks".into(), Value::Object(hooks(plan)?));
-        }
+    if plan.manage_hooks {
+        settings.insert("disableAllHooks".into(), Value::Bool(false));
+        settings.insert("hooks".into(), Value::Object(hooks(plan)?));
     }
 
     if plan.provider.is_some() {
@@ -180,7 +192,12 @@ fn launch_settings(
             overrides.insert(name.clone(), json!("off"));
         }
     }
-    Ok((native, isolate_user, settings, excluded))
+    Ok(LaunchSettings {
+        native,
+        isolate_user,
+        settings,
+        excluded,
+    })
 }
 
 fn repository_skill_names(cwd: &Path) -> Result<Vec<String>> {
