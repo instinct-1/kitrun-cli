@@ -321,22 +321,39 @@ fn native_sessions(harness: &str, ids: &[&str]) -> Result<HashMap<String, Native
             let mut paths = HashMap::new();
             claude_transcripts(&claude_home()?.join("projects"), &ids, &mut paths)?;
             for (id, path) in paths {
-                if let Some(summary) = claude_summary(&path)? {
-                    sessions.insert(id, summary);
+                match claude_summary(&path) {
+                    Ok(Some(summary)) => {
+                        sessions.insert(id, summary);
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        eprintln!("Skipping native history {}: {error:#}", path.display())
+                    }
                 }
             }
         }
         "grok" => {
             let root = grok_home()?.join("sessions");
             for &id in ids {
-                if let Some(summary) = grok_summary(&root, id)? {
-                    sessions.insert(id.to_owned(), summary);
+                match grok_summary(&root, id) {
+                    Ok(Some(summary)) => {
+                        sessions.insert(id.to_owned(), summary);
+                    }
+                    Ok(None) => {}
+                    Err(error) => eprintln!("Skipping Grok conversation {id}: {error:#}"),
                 }
             }
         }
         "kimi" => {
             for &id in ids {
-                if let Some((_, data)) = kimi_state(id)?
+                let state = match kimi_state(id) {
+                    Ok(state) => state,
+                    Err(error) => {
+                        eprintln!("Skipping Kimi conversation {id}: {error:#}");
+                        continue;
+                    }
+                };
+                if let Some((_, data)) = state
                     && let Some(cwd) = data["cwd"].as_str()
                 {
                     sessions.insert(
@@ -504,7 +521,16 @@ fn managed_records(
             if path.extension().and_then(|v| v.to_str()) != Some("json") {
                 continue;
             }
-            let record: Record = serde_json::from_reader(File::open(path)?)?;
+            let record: Record = match File::open(&path)
+                .map_err(anyhow::Error::from)
+                .and_then(|file| serde_json::from_reader(file).map_err(anyhow::Error::from))
+            {
+                Ok(record) => record,
+                Err(error) => {
+                    eprintln!("Skipping history record {}: {error:#}", path.display());
+                    continue;
+                }
+            };
             if !record.managed
                 || record.harness != harness
                 || record.scope.as_deref().or_else(|| {
@@ -781,8 +807,8 @@ pub struct ResumeMonitor {
 }
 
 impl ResumeMonitor {
-    pub fn begin(record: Record, selection: Selection) -> Result<Self> {
-        let lock_path = record_path(&record.harness, &record.id)?.with_extension("lock");
+    pub fn lock(harness: &str, id: &str) -> Result<File> {
+        let lock_path = record_path(harness, id)?.with_extension("lock");
         fs::create_dir_all(lock_path.parent().context("History lock has no parent")?)?;
         let mut options = fs::OpenOptions::new();
         options.read(true).write(true).create(true).truncate(false);
@@ -792,12 +818,12 @@ impl ResumeMonitor {
             options.mode(0o600);
         }
         let lock = options.open(&lock_path)?;
-        lock.try_lock().with_context(|| {
-            format!(
-                "Cannot lock {} conversation {} for resume",
-                record.harness, record.id
-            )
-        })?;
+        lock.try_lock()
+            .with_context(|| format!("Cannot lock {} conversation {} for resume", harness, id))?;
+        Ok(lock)
+    }
+
+    pub fn begin(record: Record, selection: Selection, lock: File) -> Result<Self> {
         // Older native formats can still use exit zero if their turn markers are unavailable.
         let evidence = TurnEvidence::capture(&record).unwrap_or_else(|error| {
             eprintln!("Could not monitor native turn completion: {error:#}");
@@ -1009,6 +1035,7 @@ mod tests {
             )
             .unwrap();
         }
+        fs::write(history.join("broken.json"), b"{").unwrap();
         let root = worktree(&sub).unwrap();
         fs::remove_dir(&sub).unwrap();
         let records = managed_records("grok", &root, &history, |ids| {

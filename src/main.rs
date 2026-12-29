@@ -161,14 +161,17 @@ fn run() -> Result<i32> {
         bail!("Kitrun is not configured. Run 'kitrun init' first.");
     }
     let cwd = env::current_dir()?;
-    let record = if opts.contains_id("resume") {
-        Some(history::lookup(
+    let (record, resume_lock) = if opts.contains_id("resume") {
+        let selected = history::lookup(
             harness,
             &cwd,
             opts.get_one::<String>("resume").map(String::as_str),
-        )?)
+        )?;
+        let lock = history::ResumeMonitor::lock(harness, &selected.id)?;
+        let record = history::lookup(harness, &cwd, Some(&selected.id))?;
+        (Some(record), Some(lock))
     } else {
-        None
+        (None, None)
     };
     let cwd = record.as_ref().map(|r| r.cwd.as_path()).unwrap_or(&cwd);
     let mut selection = record
@@ -343,12 +346,25 @@ fn run() -> Result<i32> {
         .map(|record| {
             // A cleared selector stays inherited on later resumes. The resolved
             // plan also contains today's defaults, which would freeze them.
-            let saved = if record.managed || !resets.is_empty() {
-                selection
+            let mut saved = if record.managed {
+                selection.clone()
             } else {
-                plan.selection
+                plan.selection.clone()
             };
-            history::ResumeMonitor::begin(record, saved)
+            if !record.managed {
+                for category in &resets {
+                    match *category {
+                        "skills" => saved.skills = selection.skills.clone(),
+                        "hooks" => saved.hooks = selection.hooks.clone(),
+                        "instructions" => saved.instructions = selection.instructions.clone(),
+                        "repo-skills" => saved.ignore_repo_skills = selection.ignore_repo_skills,
+                        "target" => saved.target = selection.target.clone(),
+                        "model" => saved.model = selection.model.clone(),
+                        _ => unreachable!(),
+                    }
+                }
+            }
+            history::ResumeMonitor::begin(record, saved, resume_lock.expect("resume lock"))
         })
         .transpose()?;
     run_files.attach(&mut command, unmanaged_grok_leader)?;

@@ -1,9 +1,10 @@
 use serde_json::{Value, json};
 use std::{
     fs,
+    io::{BufRead, BufReader, Write},
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
-    process::{Command, Output},
+    process::{Command, Output, Stdio},
 };
 
 struct Fixture {
@@ -340,6 +341,82 @@ fn configured_paths_are_independent_of_worktree_and_missing_variables_fail_early
         assert!(message.contains("MISSING") && message.contains("command"));
     }
     assert!(!f.dir.join("last-run").exists());
+}
+
+#[test]
+fn picker_reloads_selection_after_an_intervening_resume() {
+    let f = Fixture::new();
+    f.ok(&["init"]);
+    let native = f.dir.join(".codex");
+    fs::create_dir_all(&native).unwrap();
+    fs::write(native.join("rollout.jsonl"), "fixture").unwrap();
+    let id = "00000000-0000-4000-9000-000000000099";
+    let sql = format!(
+        "create table threads(id, cwd, title, updated_at, rollout_path, archived, model_provider); insert into threads values('{id}', '{}', 'fixture', 1, '{}', 0, 'fixture');",
+        f.dir.join("repo").display(),
+        native.join("rollout.jsonl").display()
+    );
+    assert!(
+        Command::new("sqlite3")
+            .arg(native.join("state_5.sqlite"))
+            .arg(sql)
+            .status()
+            .unwrap()
+            .success()
+    );
+    f.skill(".config/kitrun/skills", "first");
+    f.skill(".config/kitrun/skills", "second");
+    f.codex_snapshot("");
+    f.ok(&["codex", "--resume", id, "-s", "first"]);
+    let mut picker = f
+        .command("repo", &["codex", "--resume"])
+        .stdin(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stderr = BufReader::new(picker.stderr.take().unwrap());
+    let mut prompt = Vec::new();
+    stderr.read_until(b']', &mut prompt).unwrap();
+    assert!(String::from_utf8_lossy(&prompt).contains("Select a conversation"));
+    f.ok(&["codex", "--resume", id, "-s", "second"]);
+    picker.stdin.take().unwrap().write_all(b"1\n").unwrap();
+    assert!(picker.wait().unwrap().success());
+    let later: Value =
+        serde_json::from_str(&f.ok(&["codex", "--resume", id, "--dry-run"])).unwrap();
+    assert_eq!(later["skills"][0]["name"], "second");
+}
+
+#[test]
+fn adoption_with_reset_retains_other_effective_defaults() {
+    let f = Fixture::new();
+    f.ok(&["init"]);
+    let native = f.dir.join(".codex");
+    fs::create_dir_all(&native).unwrap();
+    fs::write(native.join("rollout.jsonl"), "fixture").unwrap();
+    let id = "00000000-0000-4000-9000-000000000099";
+    let sql = format!(
+        "create table threads(id, cwd, title, updated_at, rollout_path, archived, model_provider); insert into threads values('{id}', '{}', 'fixture', 1, '{}', 0, 'fixture');",
+        f.dir.join("repo").display(),
+        native.join("rollout.jsonl").display()
+    );
+    assert!(
+        Command::new("sqlite3")
+            .arg(native.join("state_5.sqlite"))
+            .arg(sql)
+            .status()
+            .unwrap()
+            .success()
+    );
+    f.skill(".config/kitrun/skills", "first");
+    f.skill(".config/kitrun/skills", "second");
+    f.settings(json!({"skillsDir":"skills","profilesDir":"profiles","harnesses":{"codex":{"skills":["first"]}}}));
+    f.codex_snapshot("");
+    f.ok(&["codex", "--resume", id, "--reset", "repo-skills"]);
+    f.settings(json!({"skillsDir":"skills","profilesDir":"profiles","harnesses":{"codex":{"skills":["second"]}}}));
+    let later: Value =
+        serde_json::from_str(&f.ok(&["codex", "--resume", id, "--dry-run"])).unwrap();
+    assert_eq!(later["skills"][0]["name"], "first");
+    assert_eq!(later["sources"]["skills"], "saved-selection");
 }
 
 #[test]
