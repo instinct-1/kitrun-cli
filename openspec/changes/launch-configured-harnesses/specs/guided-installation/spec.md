@@ -51,3 +51,26 @@ The instruction installer SHALL accept existing text or help draft it. It SHALL 
 
 - **WHEN** the user installs one standing instruction and one selectable instruction
 - **THEN** both files exist and their activation follows the user's choices.
+
+### Requirement: Installer source review
+
+Before publishing or activating content, the installers SHALL show the source and destination, relevant file changes, executable code, symlink targets, and tools or commands that the content can invoke. GitHub imports SHALL identify and install from the reviewed URL, full commit ID, and selected paths. The installers SHALL obtain approval for the reviewed snapshot and refuse paths and links that escape the source or destination.
+
+#### Scenario: Review a pinned GitHub import
+
+- **WHEN** the user selects GitHub content that contains executable code or symlinks
+- **THEN** the installer presents its commit ID, selected paths, file changes, scripts, link targets, and tool dependencies before publishing or activating the approved revision.
+
+### Requirement: Installer conflicts and recovery
+
+The installers SHALL let the user keep an existing destination, install under a different name, or replace with a recoverable backup. They SHALL preserve unrelated files and configuration, and SHALL stop for review when a conflicting edit makes the approved change stale. They SHALL retain enough information to recover publication and resume an approved activation after content installation without republishing identical content or duplicating an activation entry.
+
+#### Scenario: Resolve an existing destination
+
+- **WHEN** staged content differs from an existing destination
+- **THEN** the installer shows the difference and lets the user keep, rename, or replace. Replacement preserves a restorable copy of the prior content and its permissions.
+
+#### Scenario: Resume after content publication
+
+- **WHEN** installation stops after publishing approved content and before applying approved profile membership or standing activation
+- **THEN** a retry verifies the installed content and adds only the pending entry. Subsequent retries leave the content and activation entry in place. If a concurrent edit conflicts with the approved operation, the installer preserves it and asks the user to review the change.
