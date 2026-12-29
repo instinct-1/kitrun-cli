@@ -8,7 +8,6 @@ description = "Launch coding harnesses with per-session configuration"
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 glob = "0.3.3"
-libc = "0.2"
 jsonc-parser = { version = "0.26", features = ["serde"] }
 libc = "0.2"
 serde = { version = "1", features = ["derive"] }

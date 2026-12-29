@@ -372,7 +372,17 @@ fn resume_resolves_current_profile_and_preserves_other_saved_selections() {
     f.skill(".config/kitrun/skills", "saved");
     f.skill(".config/kitrun/skills", "different");
     f.codex_snapshot("");
-    f.ok(&["codex", "--resume", id, "-H", "alpha", "-s", "saved"]);
+    f.ok(&[
+        "codex",
+        "--resume",
+        id,
+        "-H",
+        "alpha",
+        "-s",
+        "saved",
+        "--ignore",
+        "repo-skills",
+    ]);
     f.settings(json!({"skillsDir":"skills","profilesDir":"profiles","harnesses":{"codex":{"hooks":["beta"],"skills":["different"]}}}));
     fs::write(
         profiles.join("alpha/codex/hooks.json"),
@@ -394,6 +404,39 @@ fn resume_resolves_current_profile_and_preserves_other_saved_selections() {
         serde_json::from_str(&f.ok(&["codex", "--resume", id, "-H", "beta", "--dry-run"])).unwrap();
     assert_eq!(v["hooks"][0]["name"], "beta");
     assert_eq!(v["skills"][0]["name"], "saved");
+    f.skill("repo/.agents/skills", "project-skill");
+    let args = [
+        "codex",
+        "--resume",
+        id,
+        "--reset",
+        "hooks,skills,repo-skills",
+        "--dry-run",
+    ];
+    let reset: Value = serde_json::from_str(&f.ok(&args)).unwrap();
+    assert_eq!(reset["sources"]["skills"], "settings");
+    assert_eq!(reset["sources"]["hooks"], "settings");
+    assert_eq!(reset["hooks"][0]["name"], "beta");
+    for name in ["different", "project-skill"] {
+        assert!(
+            reset["skills"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|s| s["name"] == name)
+        );
+    }
+    let explicit: Value =
+        serde_json::from_str(&f.ok(&[&args[..], &["-s", "saved"]].concat())).unwrap();
+    assert_eq!(explicit["sources"]["skills"], "flag");
+    assert!(
+        explicit["skills"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["name"] == "saved")
+    );
+    assert!(!f.run(&["codex", "--reset", "skills"]).status.success());
 }
 
 #[test]
@@ -947,10 +990,9 @@ fn bundled_admin_stages_embedded_bytes_even_if_init_cache_was_modified() {
     }
     f.script(
         "codex",
-        "#!/bin/sh\nprintf '%s\\n' \"$CODEX_HOME\" > \"$HOME/last-run\"\n",
+        "#!/bin/sh\nmkdir -p \"$HOME/loaded\"\nfor skill in \"$CODEX_HOME\"/skills/*; do cp -RL \"$skill\" \"$HOME/loaded/\" || exit 1; done\n",
     );
     f.ok(&["codex", "-s", "profile:kitrun-admin"]);
-    let native = fs::read_to_string(f.dir.join("last-run")).unwrap();
     for (name, expected) in [
         (
             "kitrun-install-skill",
@@ -965,7 +1007,7 @@ fn bundled_admin_stages_embedded_bytes_even_if_init_cache_was_modified() {
             include_str!("../assets/skills/kitrun-install-instruction/SKILL.md"),
         ),
     ] {
-        let skill = Path::new(native.trim()).join("skills").join(name);
+        let skill = f.dir.join("loaded").join(name);
         assert_eq!(
             fs::read_to_string(skill.join("SKILL.md")).unwrap(),
             expected
@@ -1085,4 +1127,24 @@ test -f "$CODEX_HOME/config.toml" && touch "$HOME/native-finished"
         assert!(std::time::Instant::now() < deadline, "{}", run.display());
         f.ok(&["kimi"]);
     }
+}
+
+#[test]
+fn preview_reports_native_arguments_without_rendering_values() {
+    let f = Fixture::new();
+    f.ok(&["init"]);
+    let output = f.ok(&[
+        "codex",
+        "--dry-run",
+        "--",
+        "--model",
+        "native-only-value",
+        "private prompt",
+    ]);
+    let plan: Value = serde_json::from_str(&output).unwrap();
+    assert_eq!(plan["nativeArgumentsPresent"], true);
+    assert!(plan["nativeArgumentNotice"].is_string());
+    assert!(!output.contains("native-only-value"));
+    assert!(!output.contains("private prompt"));
+    assert!(!f.dir.join("last-run").exists());
 }
