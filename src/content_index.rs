@@ -90,6 +90,10 @@ impl ContentIndex {
         Ok(())
     }
 
+    pub fn paths(&self) -> impl Iterator<Item = &str> {
+        self.paths.iter().map(String::as_str)
+    }
+
     pub fn named(&self, name: &str) -> impl Iterator<Item = &String> {
         self.paths
             .iter()

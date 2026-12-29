@@ -9,7 +9,7 @@ use std::{
 };
 
 #[derive(Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 struct Settings {
     skills_dir: Option<String>,
     profiles_dir: Option<String>,
@@ -19,7 +19,7 @@ struct Settings {
     targets: BTreeMap<String, Target>,
 }
 #[derive(Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 struct HarnessConfig {
     default_target: Option<String>,
     model: Option<String>,
@@ -29,25 +29,26 @@ struct HarnessConfig {
     base_config: Option<String>,
 }
 #[derive(Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 struct Target {
     provider: Option<String>,
     region: Option<String>,
     harnesses: BTreeMap<String, TargetHarness>,
 }
 #[derive(Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 struct TargetHarness {
     default_model: Option<String>,
     models: BTreeMap<String, String>,
     env: BTreeMap<String, Binding>,
 }
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Binding {
     helper: String,
 }
 #[derive(Default, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 struct HelperConfig {
     command: String,
     args: Vec<String>,
@@ -350,7 +351,6 @@ pub fn resolve(harness: &str, cwd: &Path, selection: &Selection) -> Result<Plan>
         .target
         .clone()
         .or_else(|| hc.default_target.clone());
-    let model_name = selection.model.clone().or_else(|| hc.model.clone());
     let (provider, region, model_name, model_id, credentials) = if let Some(ref target_name) =
         target
     {
@@ -362,7 +362,17 @@ pub fn resolve(harness: &str, cwd: &Path, selection: &Selection) -> Result<Plan>
             .harnesses
             .get(harness)
             .ok_or_else(|| anyhow!("target {target_name} does not support {harness}"))?;
-        let model_name = model_name.or_else(|| th.default_model.clone());
+        let model_name = selection
+            .model
+            .clone()
+            .or_else(|| th.default_model.clone())
+            .or_else(|| {
+                if hc.default_target.as_ref() == Some(target_name) {
+                    hc.model.clone()
+                } else {
+                    None
+                }
+            });
         let model_id = match &model_name { Some(name) => Some(th.models.get(name).cloned().ok_or_else(|| anyhow!("model {name} is unavailable on target {target_name} for {harness}; available models: {}", th.models.keys().cloned().collect::<Vec<_>>().join(", ")))?), None => None };
         let mut credentials = BTreeMap::new();
         for (variable, binding) in &th.env {
@@ -397,7 +407,7 @@ pub fn resolve(harness: &str, cwd: &Path, selection: &Selection) -> Result<Plan>
             credentials,
         )
     } else {
-        if let Some(name) = model_name {
+        if let Some(name) = selection.model.as_ref().or(hc.model.as_ref()) {
             bail!("a target is required to resolve model {name}");
         }
         (None, None, None, None, BTreeMap::new())
@@ -408,10 +418,15 @@ pub fn resolve(harness: &str, cwd: &Path, selection: &Selection) -> Result<Plan>
     let manage_hooks = chosen_hooks.is_some();
     let mut selected = BTreeMap::<String, Source>::new();
     let native_roots = native_skill_roots(harness)?;
-    if let Some(ref choices) = chosen_skills {
+    let mut bundled_admin = false;
+    let skill_selectors = chosen_skills.as_ref().map(|choices| names(choices));
+    if let Some(choices) = skill_selectors
+        .as_ref()
+        .filter(|choices| !choices.is_empty())
+    {
         let index = ContentIndex::discover(&skills_dir, ContentKind::Skill)?;
         let mut expanded = Vec::new();
-        for selector in names(choices) {
+        for selector in choices.iter().cloned() {
             let (kind, name) = if let Some(n) = selector.strip_prefix("skill:") {
                 ("skill", n)
             } else if let Some(n) = selector.strip_prefix("profile:") {
@@ -425,26 +440,23 @@ pub fn resolve(harness: &str, cwd: &Path, selection: &Selection) -> Result<Plan>
             }
             valid_name(name)?;
             let profile = profiles_dir.join("skills").join(format!("{name}.jsonc"));
-            let built_profile = name == "kitrun-admin";
+            let built_profile = name == crate::admin::PROFILE;
             let personal = index.named(name).next().is_some()
                 || native_roots.iter().any(|r| r.join(name).is_dir())
-                || name.starts_with("kitrun-install-");
+                || crate::admin::contains(name);
             if kind.is_empty() && personal && (profile.is_file() || built_profile) {
                 bail!("ambiguous {name}: use skill:{name} or profile:{name}");
             }
-            if kind == "profile" || (kind.is_empty() && (profile.is_file() || built_profile)) {
-                if built_profile && !profile.is_file() {
-                    expanded.extend(
-                        [
-                            "kitrun-install-skill",
-                            "kitrun-install-hook",
-                            "kitrun-install-instruction",
-                        ]
-                        .map(str::to_owned),
+            if built_profile {
+                if profile.is_file() {
+                    bail!(
+                        "embedded profile:{name} conflicts with configured profile {}",
+                        profile.display()
                     );
-                } else {
-                    expanded.extend(read_json::<Vec<String>>(&profile)?);
                 }
+                bundled_admin = true;
+            } else if kind == "profile" || (kind.is_empty() && profile.is_file()) {
+                expanded.extend(read_json::<Vec<String>>(&profile)?);
             } else {
                 expanded.push(name.into());
             }
@@ -482,22 +494,8 @@ pub fn resolve(harness: &str, cwd: &Path, selection: &Selection) -> Result<Plan>
                 .find(|p| p.is_dir())
             {
                 add_skill(&mut selected, &name, p, "native")?;
-            } else if [
-                "kitrun-install-skill",
-                "kitrun-install-hook",
-                "kitrun-install-instruction",
-            ]
-            .contains(&name.as_str())
-            {
-                let p = crate::admin::skill_dir(&name)?;
-                selected.insert(
-                    name.clone(),
-                    Source {
-                        name,
-                        path: p,
-                        origin: "built-in".into(),
-                    },
-                );
+            } else if crate::admin::contains(&name) {
+                selected.insert(name.clone(), crate::admin::source(&name)?);
             } else {
                 bail!(
                     "skill {name} not found in {} or native skill directories",
@@ -505,7 +503,18 @@ pub fn resolve(harness: &str, cwd: &Path, selection: &Selection) -> Result<Plan>
                 );
             }
         }
-    } else {
+        if bundled_admin {
+            for name in crate::admin::names() {
+                if let Some(relative) = index.named(name).next() {
+                    crate::admin::collision(name, &skills_dir.join(relative))?;
+                }
+                selected.insert(name.to_owned(), crate::admin::source(name)?);
+            }
+            for root in &native_roots {
+                crate::admin::check_root(root)?;
+            }
+        }
+    } else if skill_selectors.is_none() {
         for root in native_roots {
             for (name, path) in list_skills(&root)? {
                 selected.entry(name.clone()).or_insert(Source {
@@ -517,7 +526,7 @@ pub fn resolve(harness: &str, cwd: &Path, selection: &Selection) -> Result<Plan>
         }
     }
     let mut shadowed_skills = Vec::new();
-    if !selection.ignore_repo_skills {
+    if bundled_admin || !selection.ignore_repo_skills {
         let root = cwd
             .ancestors()
             .find(|p| p.join(".git").exists())
@@ -536,6 +545,12 @@ pub fn resolve(harness: &str, cwd: &Path, selection: &Selection) -> Result<Plan>
         };
         for ancestor in ancestors {
             for dir in dirs {
+                if bundled_admin {
+                    crate::admin::check_root(&ancestor.join(dir))?;
+                }
+                if selection.ignore_repo_skills {
+                    continue;
+                }
                 for (name, path) in list_skills(&ancestor.join(dir))? {
                     let source = Source {
                         name: name.clone(),

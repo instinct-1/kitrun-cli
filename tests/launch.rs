@@ -775,3 +775,177 @@ fn interrupted_codex_resume_saves_only_after_a_new_turn_on_the_exact_thread() {
         assert!(!other.exists());
     }
 }
+
+#[test]
+fn bundled_admin_rejects_profile_and_installer_collisions() {
+    let f = Fixture::new();
+    f.ok(&["init"]);
+    let profile = f
+        .dir
+        .join(".config/kitrun/profiles/skills/kitrun-admin.jsonc");
+    fs::write(&profile, "[]").unwrap();
+    let expect_conflict = |path: &Path, name: &str| {
+        for preview in [false, true] {
+            let mut args = vec!["codex", "-s", "profile:kitrun-admin"];
+            if preview {
+                args.push("--dry-run");
+            }
+            let output = f.run(&args);
+            assert!(!output.status.success());
+            let error = String::from_utf8_lossy(&output.stderr);
+            assert!(error.contains("embedded profile:kitrun-admin"), "{error}");
+            assert!(error.contains(name), "{error}");
+            assert!(error.contains(path.to_str().unwrap()), "{error}");
+        }
+    };
+
+    expect_conflict(&profile, "configured profile");
+    fs::remove_file(profile).unwrap();
+    let name = "kitrun-install-hook";
+    for root in [
+        ".config/kitrun/skills/nested",
+        ".agents/skills/nested",
+        "repo/.agents/skills",
+    ] {
+        f.skill(root, name);
+        let path = f.dir.join(root).join(name);
+        expect_conflict(&path, name);
+        fs::remove_dir_all(path).unwrap();
+    }
+
+    f.skill("repo/.agents/skills/nested", "unrelated-directory");
+    let alias = f
+        .dir
+        .join("repo/.agents/skills/nested/unrelated-directory/SKILL.md");
+    fs::write(
+        &alias,
+        "---\nname: 'kitrun-install-hook'\ndescription: Test\n---\n",
+    )
+    .unwrap();
+    expect_conflict(&alias, name);
+
+    fs::remove_file(alias).unwrap();
+    f.skill(".config/kitrun/skills", name);
+    f.skill("repo/.agents/skills", name);
+    let plan: Value =
+        serde_json::from_str(&f.ok(&["codex", "-s", "skill:kitrun-install-hook", "--dry-run"]))
+            .unwrap();
+    assert_eq!(plan["skills"][0]["origin"], "repository");
+}
+
+#[test]
+fn strict_kitrun_settings_report_unknown_fields_in_preview_and_launch() {
+    let f = Fixture::new();
+    f.ok(&["init"]);
+    for (key, value) in [
+        (
+            "skillDir",
+            json!({"skillDir":"skills", "profilesDir":"profiles"}),
+        ),
+        (
+            "hook",
+            json!({"skillsDir":"skills", "profilesDir":"profiles", "harnesses":{"codex":{"hook":[]}}}),
+        ),
+        (
+            "defaultModels",
+            json!({"skillsDir":"skills", "profilesDir":"profiles", "targets":{"x":{"harnesses":{"codex":{"defaultModels":"one"}}}}}),
+        ),
+    ] {
+        f.settings(value);
+        for args in [&["codex"][..], &["codex", "--dry-run"]] {
+            let output = f.run(args);
+            assert!(!output.status.success());
+            let error = String::from_utf8_lossy(&output.stderr);
+            assert!(error.contains("settings.jsonc"), "{error}");
+            assert!(error.contains(&format!("unknown field `{key}`")), "{error}");
+        }
+    }
+}
+
+#[test]
+fn target_defaults_take_precedence_over_harness_model() {
+    let f = Fixture::new();
+    f.ok(&["init"]);
+    f.settings(json!({
+        "skillsDir":"skills", "profilesDir":"profiles",
+        "harnesses":{"codex":{"defaultTarget":"first","model":"legacy"}},
+        "targets":{
+            "first":{"harnesses":{"codex":{"defaultModel":"a","models":{"a":"first-default","legacy":"old-model"}}}},
+            "second":{"harnesses":{"codex":{"defaultModel":"b","models":{"b":"second-default","extra":"second-override"}}}}
+        }
+    }));
+    for (flags, model) in [
+        (&[][..], "first-default"),
+        (&["--target", "second"], "second-default"),
+        (
+            &["--target", "second", "--model", "extra"],
+            "second-override",
+        ),
+    ] {
+        let mut args = vec!["codex", "--dry-run"];
+        args.extend_from_slice(flags);
+        let plan: Value = serde_json::from_str(&f.ok(&args)).unwrap();
+        assert_eq!(plan["modelId"], model);
+    }
+}
+
+#[test]
+fn explicit_empty_skills_skip_personal_discovery_and_keep_repository_skills() {
+    let f = Fixture::new();
+    f.ok(&["init"]);
+    let personal = f.dir.join(".config/kitrun/skills");
+    fs::set_permissions(&personal, fs::Permissions::from_mode(0o000)).unwrap();
+    f.skill("repo/.agents/skills", "repo-only");
+    let nonempty = f.run(&["codex", "-s", "missing", "--dry-run"]);
+    let empty = f.run(&["codex", "--skills=", "--dry-run"]);
+    fs::set_permissions(&personal, fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(!nonempty.status.success());
+    assert!(
+        empty.status.success(),
+        "{}",
+        String::from_utf8_lossy(&empty.stderr)
+    );
+    let plan: Value = serde_json::from_slice(&empty.stdout).unwrap();
+    assert_eq!(plan["skills"].as_array().unwrap().len(), 1);
+    assert_eq!(plan["skills"][0]["name"], "repo-only");
+}
+
+#[test]
+fn bundled_admin_stages_embedded_bytes_even_if_init_cache_was_modified() {
+    let f = Fixture::new();
+    f.ok(&["init"]);
+    let plan: Value =
+        serde_json::from_str(&f.ok(&["codex", "-s", "profile:kitrun-admin", "--dry-run"])).unwrap();
+    for skill in plan["skills"].as_array().unwrap() {
+        let cache = Path::new(skill["path"].as_str().unwrap());
+        fs::write(cache.join("SKILL.md"), "tampered cache").unwrap();
+        fs::write(cache.join("unexpected.sh"), "extra cache resource").unwrap();
+    }
+    f.script(
+        "codex",
+        "#!/bin/sh\nprintf '%s\\n' \"$CODEX_HOME\" > \"$HOME/last-run\"\n",
+    );
+    f.ok(&["codex", "-s", "profile:kitrun-admin"]);
+    let native = fs::read_to_string(f.dir.join("last-run")).unwrap();
+    for (name, expected) in [
+        (
+            "kitrun-install-skill",
+            include_str!("../assets/skills/kitrun-install-skill/SKILL.md"),
+        ),
+        (
+            "kitrun-install-hook",
+            include_str!("../assets/skills/kitrun-install-hook/SKILL.md"),
+        ),
+        (
+            "kitrun-install-instruction",
+            include_str!("../assets/skills/kitrun-install-instruction/SKILL.md"),
+        ),
+    ] {
+        let skill = Path::new(native.trim()).join("skills").join(name);
+        assert_eq!(
+            fs::read_to_string(skill.join("SKILL.md")).unwrap(),
+            expected
+        );
+        assert!(!skill.join("unexpected.sh").exists());
+    }
+}
