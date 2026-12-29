@@ -13,7 +13,7 @@
 
 - [x] 2.1 Launch Codex on macOS. Verify native argument forwarding and credential injection with synthetic credentials.
 - [x] 2.2 Compare a Kitrun Bedrock turn with the working launcher on the same target and model. Narrow the personal skills and complete another turn.
-- [ ] 2.3 Verify skill visibility, repository exclusion, a native notification, and a scoped Conventional Commit inside Codex.
+- [x] 2.3 Verify skill visibility, repository exclusion, a native notification, and a scoped Conventional Commit inside Codex.
 - [x] 2.4 Exercise two concurrent Codex sessions. Compare their hooks, skill listings, and persistent settings before and after exit.
 
 - [x] 2.5 Implement managed thread lookup and adoption. Verify worktree filtering, saved selections, current profile resolution, and target overrides.
