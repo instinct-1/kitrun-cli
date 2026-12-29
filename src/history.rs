@@ -284,6 +284,31 @@ fn kimi_state(id: &str) -> Result<Option<(PathBuf, Value)>> {
     Ok(None)
 }
 
+fn existing_kimi_sessions() -> Result<HashSet<String>> {
+    let root = crate::config::kimi_home()?.join("sessions");
+    let workspaces = match fs::read_dir(root) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(HashSet::new()),
+        Err(error) => return Err(error.into()),
+    };
+    let mut ids = HashSet::new();
+    for workspace in workspaces {
+        let workspace = workspace?;
+        if workspace.path().is_dir() {
+            for session in fs::read_dir(workspace.path())? {
+                let session = session?;
+                if let Ok(id) = session.file_name().into_string()
+                    && id.starts_with("session_")
+                    && session.path().join("state.json").is_file()
+                {
+                    ids.insert(id);
+                }
+            }
+        }
+    }
+    Ok(ids)
+}
+
 type NativeSummary = (PathBuf, String, u64);
 
 fn opencode_db() -> Result<PathBuf> {
@@ -596,6 +621,8 @@ enum Pending {
         cwd: PathBuf,
         scope: PathBuf,
         selection: Selection,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        existing_kimi_sessions: Option<HashSet<String>>,
     },
     Resume {
         record: Box<Record>,
@@ -706,6 +733,7 @@ impl Pending {
                 cwd,
                 scope,
                 selection,
+                ..
             } => Record {
                 harness: harness.clone(),
                 id: id.clone().expect("identified history"),
@@ -767,6 +795,17 @@ impl Monitor {
             selection,
             cwd: fs::canonicalize(cwd)?,
             scope: worktree(cwd)?,
+            existing_kimi_sessions: if harness == "kimi" {
+                match existing_kimi_sessions() {
+                    Ok(ids) => Some(ids),
+                    Err(error) => {
+                        eprintln!("Could not inspect existing Kimi sessions: {error:#}");
+                        None
+                    }
+                }
+            } else {
+                None
+            },
         };
         Ok(Self {
             pending,
@@ -962,6 +1001,7 @@ pub fn guard_resume(harness: &str, id: &str) -> Result<()> {
 }
 
 fn guard_resume_inner(harness: &str, id: &str, recover_idle: bool) -> Result<()> {
+    let mut codex_rollout = None;
     for run in run_paths()? {
         let Some(mut pending) = Pending::read(&run)? else {
             continue;
@@ -985,6 +1025,13 @@ fn guard_resume_inner(harness: &str, id: &str, recover_idle: bool) -> Result<()>
                     }
                     continue;
                 }
+                if harness == "kimi" {
+                    eprintln!(
+                        "Could not read pending history in {}: {error:#}",
+                        run.display()
+                    );
+                    continue;
+                }
                 return Err(error);
             }
             if recover_idle
@@ -996,20 +1043,46 @@ fn guard_resume_inner(harness: &str, id: &str, recover_idle: bool) -> Result<()>
             }
             continue;
         }
-        if let Err(error) = identification {
-            if let Some(ambiguous) = error.downcast_ref::<AmbiguousCodex>() {
-                if !ambiguous.0.iter().any(|candidate| candidate == id) {
-                    continue;
-                }
-            } else {
-                return Err(error);
+        let identified = match &identification {
+            Ok(found) => found.is_some(),
+            Err(error) => error
+                .downcast_ref::<AmbiguousCodex>()
+                .is_some_and(|ambiguous| ambiguous.0.iter().any(|candidate| candidate == id)),
+        };
+        if !identified && harness == "codex" {
+            // A thread can reach the database before the rollout header is readable.
+            let rollout = match &codex_rollout {
+                Some(rollout) => rollout,
+                None => codex_rollout.insert(codex_rollout_path(id)?),
+            };
+            if !rollout.as_ref().is_some_and(|path| {
+                fs::canonicalize(&run).is_ok_and(|run| path.starts_with(run.join("sessions")))
+            }) {
+                continue;
             }
+        }
+        if !identified
+            && let Pending::New {
+                existing_kimi_sessions: Some(existing),
+                ..
+            } = &pending
+            && existing.contains(id)
+        {
+            // A fresh Kimi launch cannot create a session that already existed.
+            continue;
         }
         bail!(
             "Cannot lock {harness} conversation {id} for resume: a native launch is still active"
         );
     }
     Ok(())
+}
+
+fn codex_rollout_path(id: &str) -> Result<Option<PathBuf>> {
+    Ok(codex_threads(&codex_db()?, &format!("= {}", sql(id)))?
+        .first()
+        .and_then(|value| value["rollout_path"].as_str())
+        .and_then(|path| fs::canonicalize(path).ok()))
 }
 
 pub fn has_pending(run: &Path) -> bool {

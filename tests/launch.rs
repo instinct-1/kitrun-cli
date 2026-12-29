@@ -1727,6 +1727,22 @@ fn orphaned_new_codex_session_owns_its_observed_id_until_native_exit() {
         let native = f.dir.join(".codex");
         fs::create_dir(&native).unwrap();
         let id = "00000000-0000-4000-9000-000000000096";
+        let other = "00000000-0000-4000-9000-000000000095";
+        let rollout = native.join("other.jsonl");
+        fs::write(&rollout, "existing rollout").unwrap();
+        assert!(
+            Command::new("sqlite3")
+                .arg(native.join("state_5.sqlite"))
+                .arg(format!(
+                    "create table threads(id, cwd, title, updated_at, rollout_path, archived, model_provider);
+                    insert into threads values('{other}', '{}', 'other', 1, '{}', 0, 'fixture');",
+                    f.dir.join("repo").display(),
+                    rollout.display(),
+                ))
+                .status()
+                .unwrap()
+                .success()
+        );
         let id_key: String = id.bytes().map(|byte| format!("{byte:02x}")).collect();
         let record = f
             .dir
@@ -1736,15 +1752,18 @@ fn orphaned_new_codex_session_owns_its_observed_id_until_native_exit() {
             "codex",
             &format!(
                 r#"#!/bin/sh
+[ "$2" != resume ] || exit 0
 for fd in 3 4 5 6 7 8 9; do eval "exec $fd>&-"; done
 printf '%s' "$CODEX_HOME" > "$HOME/.orphan-run"
 mv "$HOME/.orphan-run" "$HOME/orphan-run"
 while [ -d "$HOME" ] && [ ! -f "$HOME/create-session" ]; do sleep 0.02; done
 mkdir -p "$CODEX_HOME/sessions"
 rollout="$CODEX_HOME/sessions/rollout-2026-12-29T00-00-00-{id}.jsonl"
+touch "$rollout"
+sqlite3 "$CODEX_SQLITE_HOME/state_5.sqlite" "insert into threads values('{id}', '$PWD', 'fixture', 1, '$rollout', 0, 'fixture');"
+touch "$HOME/session-indexed"
+while [ -d "$HOME" ] && [ ! -f "$HOME/write-header" ]; do sleep 0.02; done
 printf '%s\n' '{{"type":"session_meta","payload":{{"id":"{id}"}}}}' > "$rollout"
-sqlite3 "$CODEX_SQLITE_HOME/state_5.sqlite" "create table threads(id, cwd, title, updated_at, rollout_path, archived, model_provider);
-    insert into threads values('{id}', '$PWD', 'fixture', 1, '$rollout', 0, 'fixture');"
 touch "$HOME/session-created"
 while [ -d "$HOME" ] && [ ! -f "$HOME/exit-native" ]; do sleep 0.02; done
 exit 7
@@ -1760,8 +1779,11 @@ exit 7
         let marker = f.dir.join("orphan-run");
         wait_until(&marker, || marker.is_file());
         let run = PathBuf::from(fs::read_to_string(&marker).unwrap());
+        f.ok(&["codex", "--resume", other, "--dry-run"]);
+        f.ok(&["codex", "--resume", other]);
         if observed {
             fs::write(f.dir.join("create-session"), "").unwrap();
+            fs::write(f.dir.join("write-header"), "").unwrap();
             wait_until(&record, || record.is_file());
             let blocked = f.run(&["codex", "--resume", id, "--dry-run"]);
             assert!(!blocked.status.success());
@@ -1771,6 +1793,13 @@ exit 7
         wrapper.wait().unwrap();
         if !observed {
             fs::write(f.dir.join("create-session"), "").unwrap();
+            let indexed = f.dir.join("session-indexed");
+            wait_until(&indexed, || indexed.is_file());
+            let blocked = f.run(&["codex", "--resume", id, "--dry-run"]);
+            assert!(!blocked.status.success());
+            assert!(String::from_utf8_lossy(&blocked.stderr).contains("still active"));
+            f.ok(&["codex", "--resume", other, "--dry-run"]);
+            fs::write(f.dir.join("write-header"), "").unwrap();
         }
         let created = f.dir.join("session-created");
         wait_until(&created, || created.is_file());
@@ -1789,6 +1818,65 @@ exit 7
         assert!(preview.contains("original"), "{preview}");
         assert!(run.join("sessions").is_dir());
     }
+}
+
+#[test]
+fn unidentified_kimi_launch_allows_existing_sessions_to_resume() {
+    let f = Fixture::new();
+    f.ok(&["init"]);
+    let existing = "session_existing";
+    let new = "session_new";
+    let add_session = |id| {
+        let dir = f.dir.join(".kimi-code/sessions/workspace").join(id);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("state.json"),
+            json!({"id": id, "cwd": f.dir.join("repo")}).to_string(),
+        )
+        .unwrap();
+    };
+    add_session(existing);
+    f.script(
+        "kimi",
+        r#"#!/bin/sh
+[ "$1" != --session ] || exit 0
+for fd in 3 4 5 6 7 8 9; do eval "exec $fd>&-"; done
+printf '%s' "${KIMI_CODE_HOME%/kimi-home}" > "$HOME/.kimi-run"
+mv "$HOME/.kimi-run" "$HOME/kimi-run"
+while [ -d "$HOME" ] && [ ! -f "$HOME/exit-native" ]; do sleep 0.02; done
+touch "$HOME/native-exited"
+"#,
+    );
+    let mut wrapper = f
+        .command("repo", &["kimi"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let marker = f.dir.join("kimi-run");
+    wait_until(&marker, || marker.is_file());
+    let run = PathBuf::from(fs::read_to_string(&marker).unwrap());
+    f.ok(&["kimi", "--resume", existing, "--dry-run"]);
+    f.ok(&["kimi", "--resume", existing]);
+    wrapper.kill().unwrap();
+    wrapper.wait().unwrap();
+    add_session(new);
+    let blocked = f.run(&["kimi", "--resume", new, "--dry-run"]);
+    assert!(!blocked.status.success());
+    assert!(String::from_utf8_lossy(&blocked.stderr).contains("still active"));
+    f.ok(&["kimi", "--resume", existing, "--dry-run"]);
+
+    fs::write(run.join("kimi-session.json"), "{").unwrap();
+    fs::write(f.dir.join("exit-native"), "").unwrap();
+    let exited = f.dir.join("native-exited");
+    wait_until(&exited, || exited.is_file());
+    wait_until(&run, || {
+        f.run(&["kimi", "--resume", new, "--dry-run"])
+            .status
+            .success()
+    });
+    f.ok(&["kimi", "--resume", existing, "--dry-run"]);
+    f.ok(&["kimi", "--resume", existing]);
 }
 
 #[test]
