@@ -335,14 +335,28 @@ fn resolve_config_paths(doc: &mut DocumentMut, base: &Path) {
 
 pub fn prepare(cmd: &mut Command, plan: &Plan, run: &Path) -> Result<()> {
     let home = PathBuf::from(env::var_os("HOME").context("HOME is unset")?);
-    let native = env::var_os("CODEX_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".codex"));
+    let explicit_home = crate::config::env_path("CODEX_HOME");
+    let native_path = explicit_home.clone().unwrap_or_else(|| home.join(".codex"));
     let run = fs::canonicalize(run)?;
     let mut doc = launch_config(plan)?;
     // Codex follows these links when appending history and atomically replacing auth.
-    fs::create_dir_all(&native)?;
-    let native = fs::canonicalize(native)?;
+    fs::create_dir_all(&native_path)?;
+    let native = fs::canonicalize(&native_path)?;
+    // Native Codex canonicalizes an explicit CODEX_HOME, but keeps the
+    // default home and individual config filenames as lexical paths.
+    let hook_home = if explicit_home.is_some() {
+        &native
+    } else {
+        &native_path
+    };
+    let hook_base = plan.base_config.as_ref().map(|base| {
+        if base == &native_path.join("config.toml") {
+            hook_home.join("config.toml")
+        } else {
+            base.clone()
+        }
+    });
+    let hook_json = hook_home.join("hooks.json");
     if run == native {
         bail!("The Codex launch home must be private to this session");
     }
@@ -380,8 +394,15 @@ pub fn prepare(cmd: &mut Command, plan: &Plan, run: &Path) -> Result<()> {
             if plan.manage_hooks {
                 remove_hook_events(&mut profile);
             } else {
-                inherit_hook_state(&mut profile, &original, &staged);
-                inherit_hook_state(&mut doc, &original, &staged);
+                let hook_profile = hook_home.join(entry.file_name());
+                inherit_hook_state(&mut profile, &hook_profile, &staged);
+                inherit_hook_state(&mut doc, &hook_profile, &staged);
+                if let Some(base) = &hook_base {
+                    inherit_hook_state(&mut profile, base, &run.join("config.toml"));
+                }
+                if hook_json.is_file() {
+                    inherit_hook_state(&mut profile, &hook_json, &run.join("hooks.json"));
+                }
             }
             fs::write(staged, profile.to_string())?;
         } else {
@@ -415,19 +436,13 @@ pub fn prepare(cmd: &mut Command, plan: &Plan, run: &Path) -> Result<()> {
     }
     set_skills(&mut doc, plan, &run, &native, &home)?;
     hooks(plan, &native, &run)?;
-    if !plan.manage_hooks && native.join("hooks.json").is_file() {
-        inherit_hook_state(
-            &mut doc,
-            &native.join("hooks.json"),
-            &run.join("hooks.json"),
-        );
-    }
-    if !plan.manage_hooks
-        && let Some(base) = &plan.base_config
-    {
-        let base =
-            fs::canonicalize(base).with_context(|| format!("Resolving {}", base.display()))?;
-        inherit_hook_state(&mut doc, &base, &run.join("config.toml"));
+    if !plan.manage_hooks {
+        if hook_json.is_file() {
+            inherit_hook_state(&mut doc, &hook_json, &run.join("hooks.json"));
+        }
+        if let Some(base) = &hook_base {
+            inherit_hook_state(&mut doc, base, &run.join("config.toml"));
+        }
     }
     fs::write(run.join("config.toml"), doc.to_string())?;
     cmd.env("CODEX_HOME", run)

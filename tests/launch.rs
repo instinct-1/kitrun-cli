@@ -2199,3 +2199,86 @@ done
     assert_eq!(overlay["skillOverrides"]["project-alias"], "off");
     assert_eq!(overlay["skillOverrides"]["shared-name"], "off");
 }
+
+#[test]
+fn codex_rekeys_symlinked_hook_sources_as_native_codex_identifies_them() {
+    use std::os::unix::fs::symlink;
+
+    let f = Fixture::new();
+    f.ok(&["init"]);
+    f.codex_snapshot("");
+    let real_home = f.dir.join("native");
+    let default_home = f.dir.join(".codex");
+    let dotfiles = f.dir.join("dotfiles");
+    fs::create_dir(&real_home).unwrap();
+    fs::create_dir(&dotfiles).unwrap();
+    symlink(&real_home, &default_home).unwrap();
+
+    let real_home_key = real_home.canonicalize().unwrap();
+    let dotfiles_key = dotfiles.canonicalize().unwrap();
+    let mut config = String::new();
+    let mut profile = String::new();
+    for (name, state) in [
+        ("config.toml", &mut config),
+        ("work.config.toml", &mut profile),
+    ] {
+        state.push_str("[hooks.state]\n");
+        for (path, hash) in [
+            (default_home.join(name), "default"),
+            (real_home_key.join(name), "explicit"),
+            (dotfiles_key.join(name), "ignored"),
+        ] {
+            state.push_str(&format!(
+                "\"{}:stop:0:0\" = {{ trusted_hash = \"{hash}\" }}\n",
+                path.display()
+            ));
+        }
+        fs::write(dotfiles.join(name), state).unwrap();
+        symlink(dotfiles.join(name), real_home.join(name)).unwrap();
+    }
+    let hooks = dotfiles.join("hooks.json");
+    fs::write(&hooks, r#"{"hooks":{}}"#).unwrap();
+    symlink(&hooks, real_home.join("hooks.json")).unwrap();
+    for (path, hash) in [
+        (default_home.join("hooks.json"), "default"),
+        (real_home_key.join("hooks.json"), "explicit"),
+        (hooks.canonicalize().unwrap(), "ignored"),
+    ] {
+        profile.push_str(&format!(
+            "\"{}:stop:0:0\" = {{ trusted_hash = \"{hash}\" }}\n",
+            path.display()
+        ));
+    }
+    fs::write(dotfiles.join("work.config.toml"), profile).unwrap();
+
+    for explicit in [false, true] {
+        let mut command = f.command("repo", &["codex", "--", "--profile", "work"]);
+        if explicit {
+            command.env("CODEX_HOME", &default_home);
+        }
+        let output = command.output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let run = PathBuf::from(fs::read_to_string(f.dir.join("last-run")).unwrap());
+        let hash = if explicit { "explicit" } else { "default" };
+        for (layer, names) in [
+            ("config.toml", &["config.toml"][..]),
+            ("work.config.toml", &["work.config.toml", "hooks.json"][..]),
+        ] {
+            let staged = fs::read_to_string(f.dir.join("snapshot").join(layer))
+                .unwrap()
+                .parse::<toml_edit::DocumentMut>()
+                .unwrap();
+            for name in names {
+                let key = format!("{}:stop:0:0", run.join(name).display());
+                assert_eq!(
+                    staged["hooks"]["state"][&key]["trusted_hash"].as_str(),
+                    Some(hash)
+                );
+            }
+        }
+    }
+}

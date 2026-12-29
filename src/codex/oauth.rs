@@ -80,7 +80,7 @@ pub(crate) fn reconcile(run: &Path) -> io::Result<()> {
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "Missing MCP OAuth baseline"))?;
     let session = read_store(&run.join(STORE))?.unwrap_or_default();
     if baseline == session {
-        return Ok(());
+        return fs::remove_file(run.join(NATIVE_HOME));
     }
 
     let _lock = store_lock(native)?;
@@ -143,5 +143,33 @@ pub(crate) fn reconcile(run: &Path) -> io::Result<()> {
             "Kitrun kept {conflicts} MCP OAuth credential update(s) already in the native store after concurrent changes."
         );
     }
-    Ok(())
+    // Cleanup can now remove the staged store and baseline in any order.
+    fs::remove_file(run.join(NATIVE_HOME))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn interrupted_cleanup_does_not_reconcile_removed_staging_files() {
+        let root = std::env::temp_dir().join(format!("kitrun-oauth-{}", uuid::Uuid::new_v4()));
+        let native = root.join("native");
+        let run = root.join("run");
+        fs::create_dir_all(&native).unwrap();
+        fs::create_dir(&run).unwrap();
+        fs::write(native.join(STORE), r#"{"unchanged":1,"changed":1}"#).unwrap();
+        stage(&native, &run).unwrap();
+        let credentials = r#"{"changed":2,"unchanged":1}"#;
+        fs::write(run.join(STORE), credentials).unwrap();
+
+        reconcile(&run).unwrap();
+        // Simulate cleanup interrupted after deleting the session store.
+        fs::remove_file(run.join(STORE)).unwrap();
+        reconcile(&run).unwrap();
+
+        assert_eq!(fs::read_to_string(native.join(STORE)).unwrap(), credentials);
+        assert!(!run.join(NATIVE_HOME).exists());
+        fs::remove_dir_all(root).unwrap();
+    }
 }
