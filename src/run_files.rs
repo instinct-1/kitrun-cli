@@ -141,6 +141,10 @@ fn cleanup(path: &Path) -> io::Result<()> {
     if !crate::model::HARNESSES.contains(&owner.as_str()) || crate::history::has_pending(path) {
         return Ok(());
     }
+    if owner == "codex" {
+        crate::codex::oauth::reconcile(path)?;
+    }
+
     // Grok may use a detached leader and a shared daemon. A socket entry is
     // enough to defer cleanup, even if it is stale or not yet accepting clients.
     if owner == "grok"

@@ -1,3 +1,5 @@
+pub(crate) mod oauth;
+
 use crate::adapters::toml_table;
 use crate::model::Plan;
 use anyhow::{Context, Result, bail};
@@ -142,7 +144,7 @@ pub fn inherited_files(plan: &Plan) -> Result<serde_json::Value> {
 
 // Codex keys a native hook approval by its absolute path and validates the
 // saved hash against the hook definition. An inherited symlink has a new path.
-fn inherit_hook_state(doc: &mut DocumentMut, native: &Path, run: &Path) {
+fn inherit_hook_state(doc: &mut DocumentMut, original: &Path, staged: &Path) {
     let Some(state) = doc
         .get_mut("hooks")
         .and_then(|item| item.get_mut("state"))
@@ -150,13 +152,12 @@ fn inherit_hook_state(doc: &mut DocumentMut, native: &Path, run: &Path) {
     else {
         return;
     };
-    let source = format!("{}:", native.join("hooks.json").display());
-    let destination = run.join("hooks.json");
+    let source = format!("{}:", original.display());
     let aliases: Vec<_> = state
         .iter()
         .filter_map(|(key, item)| {
             key.strip_prefix(&source)
-                .map(|suffix| (format!("{}:{suffix}", destination.display()), item.clone()))
+                .map(|suffix| (format!("{}:{suffix}", staged.display()), item.clone()))
         })
         .collect();
     for (key, item) in aliases {
@@ -198,17 +199,10 @@ fn launch_config(plan: &Plan) -> Result<DocumentMut> {
         let base = path
             .parent()
             .context("Codex config has no parent directory")?;
-        resolve_config_paths(&mut doc, base)?;
+        resolve_config_paths(&mut doc, base);
     }
-    if plan.manage_hooks
-        && let Some(hooks) = doc.get_mut("hooks").and_then(Item::as_table_like_mut)
-    {
-        let keys: Vec<_> = hooks.iter().map(|(key, _)| key.to_owned()).collect();
-        for key in keys {
-            if key != "state" {
-                hooks.remove(&key);
-            }
-        }
+    if plan.manage_hooks {
+        remove_hook_events(&mut doc);
     }
     if let Some(model) = &plan.model_id {
         doc["model"] = value(model.as_str());
@@ -234,34 +228,82 @@ fn launch_config(plan: &Plan) -> Result<DocumentMut> {
     Ok(doc)
 }
 
-// These are the AbsolutePathBuf fields in the pinned Codex 0.180.0 config schema.
-fn resolve_config_paths(doc: &mut DocumentMut, base: &Path) -> Result<()> {
-    fn resolve(item: &mut Item, base: &Path, keys: &[&str]) -> Result<()> {
-        let Some(table) = item.as_table_like_mut() else {
-            return Ok(());
-        };
-        for key in keys {
-            if let Some(item) = table.get_mut(key) {
-                if let Some(path) = item.as_str() {
-                    if !path.starts_with('~') && !Path::new(path).is_absolute() {
-                        *item = value(base.join(path).to_string_lossy().as_ref());
-                    }
-                } else if let Some(array) = item.as_array_mut() {
+fn remove_hook_events(doc: &mut DocumentMut) {
+    if let Some(hooks) = doc.get_mut("hooks").and_then(Item::as_table_like_mut) {
+        for event in [
+            "Interrupt",
+            "PermissionRequest",
+            "PostCompact",
+            "PostModelRequest",
+            "PostToolUse",
+            "PreCompact",
+            "PreModelRequest",
+            "PreToolUse",
+            "SessionEnd",
+            "SessionStart",
+            "Stop",
+            "SubagentStart",
+            "SubagentStop",
+            "UserPromptSubmit",
+        ] {
+            hooks.remove(event);
+        }
+    }
+}
+
+// Paths resolved by the pinned Codex schema, plus MCP stdio cwd, which is
+// path-typed but represented by a legacy string in the schema.
+fn resolve_config_paths(doc: &mut DocumentMut, base: &Path) {
+    fn resolve_value(value: &mut toml_edit::Value, base: &Path) {
+        if let Some(path) = value.as_str()
+            && !Path::new(path).is_absolute()
+            && !path.starts_with('~')
+        {
+            *value = toml_edit::Value::from(base.join(path).to_string_lossy().as_ref());
+        }
+    }
+
+    fn resolve(item: &mut Item, base: &Path, route: &[&str]) {
+        let Some((key, tail)) = route.split_first() else {
+            if let Some(value) = item.as_value_mut() {
+                if let Some(array) = value.as_array_mut() {
                     for entry in array.iter_mut() {
-                        if let Some(path) = entry.as_str()
-                            && !path.starts_with('~')
-                            && !Path::new(path).is_absolute()
-                        {
-                            *entry =
-                                toml_edit::Value::from(base.join(path).to_string_lossy().as_ref());
-                        }
+                        resolve_value(entry, base);
                     }
+                } else {
+                    resolve_value(value, base);
                 }
             }
+            return;
+        };
+        if *key == "*" {
+            if let Some(table) = item.as_table_like_mut() {
+                for (_, entry) in table.iter_mut() {
+                    resolve(entry, base, tail);
+                }
+            } else if let Some(entries) = item.as_array_of_tables_mut() {
+                for entry in entries.iter_mut() {
+                    let mut wrapped = Item::Table(std::mem::take(entry));
+                    resolve(&mut wrapped, base, tail);
+                    *entry = wrapped.into_table().expect("preserved table type");
+                }
+            } else if let Some(entries) = item.as_array_mut() {
+                for entry in entries.iter_mut() {
+                    let mut wrapped = Item::Value(entry.clone());
+                    resolve(&mut wrapped, base, tail);
+                    *entry = wrapped.into_value().expect("preserved value type");
+                }
+            }
+        } else if let Some(next) = item
+            .as_table_like_mut()
+            .and_then(|table| table.get_mut(key))
+        {
+            resolve(next, base, tail);
         }
-        Ok(())
     }
-    let keys = [
+
+    let item = doc.as_item_mut();
+    for key in [
         "model_instructions_file",
         "js_repl_node_path",
         "js_repl_node_module_dirs",
@@ -269,19 +311,26 @@ fn resolve_config_paths(doc: &mut DocumentMut, base: &Path) -> Result<()> {
         "log_dir",
         "model_catalog_json",
         "experimental_compact_prompt_file",
-    ];
-    resolve(doc.as_item_mut(), base, &keys)?;
-    if let Some(profiles) = doc.get_mut("profiles").and_then(Item::as_table_like_mut) {
-        for (_, profile) in profiles.iter_mut() {
-            resolve(profile, base, &keys)?;
+    ] {
+        resolve(item, base, &[key]);
+        resolve(item, base, &["profiles", "*", key]);
+    }
+    for route in [
+        &["agents", "*", "config_file"][..],
+        &["mcp_servers", "*", "cwd"],
+        &["model_providers", "*", "auth", "cwd"],
+        &["sandbox_workspace_write", "writable_roots"],
+        &["skills", "config", "*", "path"],
+    ] {
+        resolve(item, base, route);
+    }
+    for exporter in ["exporter", "metrics_exporter", "trace_exporter"] {
+        for protocol in ["otlp-grpc", "otlp-http"] {
+            for field in ["ca-certificate", "client-certificate", "client-private-key"] {
+                resolve(item, base, &["otel", exporter, protocol, "tls", field]);
+            }
         }
     }
-    if let Some(agents) = doc.get_mut("agents").and_then(Item::as_table_like_mut) {
-        for (_, agent) in agents.iter_mut() {
-            resolve(agent, base, &["config_file"])?;
-        }
-    }
-    Ok(())
 }
 
 pub fn prepare(cmd: &mut Command, plan: &Plan, run: &Path) -> Result<()> {
@@ -289,12 +338,16 @@ pub fn prepare(cmd: &mut Command, plan: &Plan, run: &Path) -> Result<()> {
     let native = env::var_os("CODEX_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join(".codex"));
-    if run == native {
-        bail!("The Codex launch home must be private to this session");
-    }
+    let run = fs::canonicalize(run)?;
     let mut doc = launch_config(plan)?;
     // Codex follows these links when appending history and atomically replacing auth.
     fs::create_dir_all(&native)?;
+    let native = fs::canonicalize(native)?;
+    if run == native {
+        bail!("The Codex launch home must be private to this session");
+    }
+    oauth::stage(&native, &run).context("Preparing the Codex MCP OAuth store")?;
+
     for name in ["auth.json", "history.jsonl"] {
         symlink(native.join(name), run.join(name))?;
     }
@@ -308,12 +361,32 @@ pub fn prepare(cmd: &mut Command, plan: &Plan, run: &Path) -> Result<()> {
     ] {
         link_existing(&native.join(name), &run.join(name))?;
     }
-    if native.is_dir() {
-        for entry in fs::read_dir(&native)? {
-            let ent = entry?;
-            if ent.file_name().to_string_lossy().ends_with(".config.toml") {
-                link_existing(&ent.path(), &run.join(ent.file_name()))?;
+    for entry in fs::read_dir(&native)? {
+        let entry = entry?;
+        if !entry
+            .file_name()
+            .to_string_lossy()
+            .ends_with(".config.toml")
+        {
+            continue;
+        }
+        let original = entry.path();
+        let staged = run.join(entry.file_name());
+        let parsed = fs::read_to_string(&original)
+            .ok()
+            .and_then(|contents| contents.parse::<DocumentMut>().ok());
+        if let Some(mut profile) = parsed {
+            resolve_config_paths(&mut profile, &native);
+            if plan.manage_hooks {
+                remove_hook_events(&mut profile);
+            } else {
+                inherit_hook_state(&mut profile, &original, &staged);
+                inherit_hook_state(&mut doc, &original, &staged);
             }
+            fs::write(staged, profile.to_string())?;
+        } else {
+            // Preserve native handling of unreadable or invalid profiles if selected.
+            link_existing(&original, &staged)?;
         }
     }
     let inherited = native.join("AGENTS.md");
@@ -340,10 +413,21 @@ pub fn prepare(cmd: &mut Command, plan: &Plan, run: &Path) -> Result<()> {
         }
         fs::write(run.join("AGENTS.md"), text)?;
     }
-    set_skills(&mut doc, plan, run, &native, &home)?;
-    hooks(plan, &native, run)?;
+    set_skills(&mut doc, plan, &run, &native, &home)?;
+    hooks(plan, &native, &run)?;
     if !plan.manage_hooks && native.join("hooks.json").is_file() {
-        inherit_hook_state(&mut doc, &native, run);
+        inherit_hook_state(
+            &mut doc,
+            &native.join("hooks.json"),
+            &run.join("hooks.json"),
+        );
+    }
+    if !plan.manage_hooks
+        && let Some(base) = &plan.base_config
+    {
+        let base =
+            fs::canonicalize(base).with_context(|| format!("Resolving {}", base.display()))?;
+        inherit_hook_state(&mut doc, &base, &run.join("config.toml"));
     }
     fs::write(run.join("config.toml"), doc.to_string())?;
     cmd.env("CODEX_HOME", run)

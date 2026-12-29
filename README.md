@@ -88,3 +88,5 @@ The resume picker lists Kitrun sessions for the current harness and worktree. An
 Use `kitrun codex --resume` for the picker or pass the native thread ID to resume directly. On resume, `--reset skills,repo-skills` restores current personal skill defaults and repository discovery while retaining other saved choices. Later resumes follow the current defaults for those categories. You can also reset hooks, instructions, target, or model. Explicit flags take precedence over resets.
 
 Codex reviews selected hook profiles through its native trust prompt on each launch. Kitrun creates a new hook file for each launch and does not carry selected-hook approvals forward.
+
+For file-backed MCP OAuth, Kitrun stages credentials in the private Codex home and merges changes into the native store when Codex exits. The next Kitrun launch recovers changes from an interrupted wrapper once its Codex process exits. Overlapping launches see the credentials available at startup. If they change the same entry, Kitrun keeps the first update saved to the native store and reports the conflict.

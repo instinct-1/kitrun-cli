@@ -1564,3 +1564,171 @@ exit 7
 >>>>>>> 569f7f9 (fix(history): preserve conversation ownership across launcher death)
     }
 }
+
+#[test]
+fn codex_file_oauth_round_trips_and_merges_overlapping_runs() {
+    let f = Fixture::new();
+    f.ok(&["init"]);
+    let native = f.dir.join(".codex/.credentials.json");
+    f.script(
+        "codex",
+        r#"#!/bin/sh
+    store="$CODEX_HOME/.credentials.json"
+    case "$2" in
+        first)
+            [ ! -e "$store" ] || exit 5
+            umask 077
+            printf '%s' '{"existing":1}' > "$store"
+            ;;
+        waiting)
+            [ "$(cat "$store")" = '{"existing":1}' ] || exit 6
+            touch "$HOME/waiting"
+            i=0
+            while [ ! -e "$HOME/release" ]; do
+                i=$((i + 1))
+                [ "$i" -lt 200 ] || exit 7
+                sleep 0.025
+            done
+            printf '%s' '{"existing":1,"waiting":2,"contested":"late"}' > "$store"
+            ;;
+        overlapping)
+            printf '%s' '{"overlap":3,"contested":"first"}' > "$store"
+            ;;
+        delete)
+            rm "$store"
+            ;;
+    esac
+    "#,
+    );
+    f.ok(&["codex", "--", "first"]);
+    assert_eq!(fs::read_to_string(&native).unwrap(), r#"{"existing":1}"#);
+    assert_eq!(
+        fs::metadata(&native).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+
+    let waiting = f
+        .command("repo", &["codex", "--", "waiting"])
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    for _ in 0..200 {
+        if f.dir.join("waiting").exists() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    assert!(f.dir.join("waiting").exists());
+    f.ok(&["codex", "--", "overlapping"]);
+    fs::write(f.dir.join("release"), "").unwrap();
+    let output = waiting.wait_with_output().unwrap();
+    assert!(output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("concurrent changes"));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&fs::read(&native).unwrap()).unwrap(),
+        json!({"overlap":3,"waiting":2,"contested":"first"})
+    );
+    f.ok(&["codex", "--", "delete"]);
+    assert!(!native.exists());
+}
+
+#[test]
+fn codex_rebases_typed_config_paths_and_keeps_unrelated_hook_configuration() {
+    let f = Fixture::new();
+    f.ok(&["init"]);
+    f.settings(json!({
+        "skillsDir":"skills", "profilesDir":"profiles",
+        "harnesses":{"codex":{"baseConfig":"alternate/config.toml"}}
+    }));
+    let base = f.dir.join(".config/kitrun/alternate");
+    fs::create_dir_all(&base).unwrap();
+    let config = base.join("config.toml");
+    let input = r#"
+model_instructions_file = "instructions.md"
+[sandbox_workspace_write]
+writable_roots = ["writable"]
+[agents.worker]
+config_file = "agent.toml"
+[model_providers.custom.auth]
+cwd = "provider"
+[mcp_servers.custom]
+cwd = "server"
+[otel.exporter.otlp-http.tls]
+ca-certificate = "certificate.pem"
+[[skills.config]]
+path = "skills/one/SKILL.md"
+enabled = false
+[hooks]
+other = "preserved"
+Stop = []
+"#;
+    fs::write(&config, input).unwrap();
+    f.codex_snapshot("");
+    f.ok(&["codex", "--hooks="]);
+    let staged = fs::read_to_string(f.dir.join("snapshot/config.toml")).unwrap();
+    for file in [
+        "instructions.md",
+        "writable",
+        "agent.toml",
+        "provider",
+        "server",
+        "certificate.pem",
+        "skills/one/SKILL.md",
+    ] {
+        assert!(
+            staged.contains(base.join(file).to_str().unwrap()),
+            "{staged}"
+        );
+    }
+    assert!(staged.contains(r#"other = "preserved""#));
+    assert!(!staged.contains("Stop ="));
+    fs::write(&config, format!("profile = 'retired'\n{input}")).unwrap();
+    let output = f.run(&["codex", "--dry-run"]);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("legacy profile setting"));
+}
+
+#[test]
+fn codex_recovers_file_oauth_changes_after_wrapper_exit() {
+    let f = Fixture::new();
+    f.ok(&["init"]);
+    f.script(
+        "codex",
+        r#"#!/bin/sh
+    [ "$2" = "holding" ] || exit 0
+    printf '%s' '{"recovered":true}' > "$CODEX_HOME/.credentials.json"
+    touch "$HOME/credential-written"
+    i=0
+    while [ ! -e "$HOME/release" ]; do
+        i=$((i + 1))
+        [ "$i" -lt 200 ] || exit 7
+        sleep 0.025
+    done
+    "#,
+    );
+    let mut wrapper = f
+        .command("repo", &["codex", "--", "holding"])
+        .spawn()
+        .unwrap();
+    for _ in 0..200 {
+        if f.dir.join("credential-written").exists() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    assert!(f.dir.join("credential-written").exists());
+    wrapper.kill().unwrap();
+    wrapper.wait().unwrap();
+
+    let native = f.dir.join(".codex/.credentials.json");
+    assert!(!native.exists());
+    fs::write(f.dir.join("release"), "").unwrap();
+    for _ in 0..200 {
+        f.ok(&["codex"]);
+        if native.exists() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    assert_eq!(fs::read_to_string(native).unwrap(), r#"{"recovered":true}"#);
+}
