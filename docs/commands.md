@@ -10,6 +10,7 @@ Use `kitrun <harness> [options] [-- native-arguments]` with `claude`, `codex`, `
 | Command or flag | Effect |
 | --- | --- |
 | `kitrun init [--profiles-dir PATH]` | Create the settings and directory structure. Run once per setup. |
+| `kitrun update` | Check crates.io now and install a newer stable Kitrun release. |
 | `-s, --skills LIST` | Replace personal skills for this session. Select individual skills or profiles. |
 | `-H, --hooks LIST` | Replace personal hooks with the selected native hook profiles. |
 | `-i, --instructions LIST` | Add instruction profiles to the standing and harness-default instructions. |

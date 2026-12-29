@@ -7,6 +7,7 @@ mod grok_skills;
 mod history;
 mod model;
 mod run_files;
+mod update;
 
 use anyhow::{Context, Result, bail};
 use clap::{Arg, ArgAction, Command as Cli, builder::OsStringValueParser};
@@ -38,7 +39,10 @@ fn cli() -> Cli {
         .about(env!("CARGO_PKG_DESCRIPTION"))
         .subcommand_required(true)
         .arg_required_else_help(true)
-        .subcommand(init);
+        .subcommand(init)
+        .subcommand(
+            Cli::new("update").about("Install the latest stable Kitrun release from crates.io"),
+        );
     for harness in HARNESSES {
         let mut launch = Cli::new(harness)
             .about("Launch the native harness")
@@ -153,6 +157,10 @@ fn credentials(plan: &Plan, command: &mut Command) -> Result<()> {
 fn run() -> Result<i32> {
     let args = cli().get_matches();
     let (harness, opts) = args.subcommand().expect("subcommand required");
+    if harness == "update" {
+        update::explicit()?;
+        return Ok(0);
+    }
     if harness == "init" {
         config::init(opts.get_one::<OsString>("profiles-dir").map(Path::new))?;
         admin::install()?;
@@ -164,6 +172,7 @@ fn run() -> Result<i32> {
     let cwd = env::current_dir()?;
     let dry_run = opts.get_flag("dry-run");
     if !dry_run {
+        update::offer();
         history::recover()?;
     }
     let (record, resume_lock) = if opts.contains_id("resume") {
@@ -290,6 +299,7 @@ fn run() -> Result<i32> {
     command
         .current_dir(cwd)
         .env("KITRUN_SETTINGS", &plan.settings_path)
+        .env("KITRUN_AGENT_SESSION", "1")
         .env("KITRUN_SKILLS_DIR", &plan.skills_dir)
         .env("KITRUN_PROFILES_DIR", &plan.profiles_dir);
     let mut native_args = opts

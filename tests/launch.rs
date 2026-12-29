@@ -2815,3 +2815,112 @@ fn codex_rekeys_symlinked_hook_sources_as_native_codex_identifies_them() {
         }
     }
 }
+
+#[test]
+fn explicit_update_installs_the_selected_version_at_the_active_path() {
+    let f = Fixture::new();
+    let bin = f.dir.join("bin/kitrun");
+    fs::copy(env!("CARGO_BIN_EXE_kitrun"), &bin).unwrap();
+    f.script("curl", "#!/bin/sh\ncat \"$HOME/index\"\n");
+    let update = || {
+        Command::new(&bin)
+            .arg("update")
+            .env_clear()
+            .env("HOME", &f.dir)
+            .env("PATH", format!("{}/bin:/usr/bin:/bin", f.dir.display()))
+            .env("KITRUN_NO_UPDATE_CHECK", "1")
+            .output()
+            .unwrap()
+    };
+    let index = f.dir.join("index");
+    fs::write(
+        &index,
+        format!(
+            r#"{{"vers":"{}","yanked":false}}"#,
+            env!("CARGO_PKG_VERSION")
+        ),
+    )
+    .unwrap();
+    assert!(update().status.success());
+    fs::write(&index, r#"{"vers":"50.2.1","yanked":false}"#).unwrap();
+    f.script("cargo", "#!/bin/sh\nexit 1\n");
+    assert!(!update().status.success());
+    assert!(
+        Command::new(&bin)
+            .arg("--version")
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    f.script("cargo", r#"#!/bin/sh
+set -eu
+[ "$1 $2 $3 $4 $5 $6 $7 $8" = "install --locked --registry crates-io --version =50.2.1 --force --root" ]
+[ "${10}" = kitrun ]
+mkdir -p "$9/bin"
+printf '#!/bin/sh\necho kitrun 50.2.1\n' > "$9/bin/kitrun"
+chmod +x "$9/bin/kitrun"
+"#);
+    let result = update();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(
+        Command::new(bin).arg("--version").output().unwrap().stdout,
+        b"kitrun 50.2.1\n"
+    );
+}
+
+#[test]
+fn automated_launches_skip_the_lookup_even_with_a_terminal() {
+    use std::os::fd::FromRawFd;
+
+    let f = Fixture::new();
+    f.ok(&["init"]);
+    f.script("curl", "#!/bin/sh\ntouch \"$HOME/lookup\"\nexit 1\n");
+    f.script("codex", "#!/bin/sh\ntest \"$KITRUN_AGENT_SESSION\" = 1\n");
+    let mut master = -1;
+    let mut slave = -1;
+    // openpty initializes both descriptors on success. Each File takes ownership once.
+    let result = unsafe {
+        libc::openpty(
+            &mut master,
+            &mut slave,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    assert_eq!(result, 0);
+    let _master = unsafe { fs::File::from_raw_fd(master) };
+    let terminal = unsafe { fs::File::from_raw_fd(slave) };
+    for key in [
+        "CI",
+        "CODEX_THREAD_ID",
+        "CLAUDECODE",
+        "OPENCODE",
+        "KIMI_SESSION_ID",
+        "GROK_SESSION_ID",
+        "KITRUN_AGENT_SESSION",
+        "KITRUN_NO_UPDATE_CHECK",
+    ] {
+        let status = f
+            .command("repo", &["codex"])
+            .env(key, "1")
+            .stdin(terminal.try_clone().unwrap())
+            .stdout(terminal.try_clone().unwrap())
+            .stderr(terminal.try_clone().unwrap())
+            .status()
+            .unwrap();
+        assert!(status.success(), "{key}");
+        assert!(!f.dir.join("lookup").exists(), "{key}");
+        assert!(
+            !f.dir.join(".local/state/kitrun/update-check").exists(),
+            "{key}"
+        );
+    }
+    assert!(f.run(&["codex"]).status.success());
+    assert!(!f.dir.join("lookup").exists());
+}

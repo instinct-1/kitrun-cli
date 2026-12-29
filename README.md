@@ -1,4 +1,4 @@
-<img src="public/brand/logo-readme.svg" width="72" height="72" alt="Kitrun logo">
+<img src="https://instinct-1.github.io/kitrun-cli/brand/logo-readme.svg" width="72" height="72" alt="Kitrun logo">
 
 # Kitrun
 
@@ -6,17 +6,36 @@ Launch and resume local coding agents with the skills, hooks, instructions, and 
 
 Read the [documentation](https://instinct-1.github.io/kitrun-cli/) or download a [Linux or macOS release](https://github.com/instinct-1/kitrun-cli/releases).
 
-## Build and initialize
+## Install from crates.io
+
+Install the package with a current stable Rust toolchain:
+
+```sh
+cargo install --locked --registry crates-io kitrun
+```
+
+## Install from source
+
+From a checkout, use the pinned Rust toolchain:
+
+```sh
+mise install rust
+mise exec -- cargo install --locked --path .
+```
+
+Both commands install Kitrun in Cargo's bin directory, usually `~/.cargo/bin`. Add that directory to `PATH`.
+
+## Initialize and update
 
 Install the harnesses you use and make their executables available on PATH. Git identifies worktrees. The sqlite3 CLI reads Codex and OpenCode thread indexes.
 
 ```sh
-mise install
-mise exec -- cargo build --release --locked
-./target/release/kitrun init
+kitrun init
 ```
 
-Put the resulting binary on PATH to use the commands below. Init creates `~/.config/kitrun/settings.jsonc` and prints commands for a detected harness. With Codex installed, these commands work with the default Kitrun configuration.
+Run `kitrun update` to check crates.io and install a newer stable release. Updates require curl, Cargo and a Rust toolchain. Set `KITRUN_NO_UPDATE_CHECK=1` to disable automatic checks.
+
+Init creates `~/.config/kitrun/settings.jsonc` and prints commands for a detected harness. With Codex installed, these commands work with the default Kitrun configuration.
 
 ```sh
 kitrun codex --dry-run

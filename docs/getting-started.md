@@ -1,11 +1,34 @@
 ---
 title: Getting started
-description: Choose a Linux or macOS archive, verify its checksum and initialise Kitrun. Preview a first session or point Kitrun at skills and profiles in your dotfiles.
+description: Install Kitrun from crates.io, source or a release archive. Check for updates and initialise Kitrun. Preview a first session or point Kitrun at skills and profiles in your dotfiles.
 ---
 
 # Getting started
 
 Kitrun starts a harness already installed on your machine. Put its executable on your `PATH`. Install Git for worktree detection and the `sqlite3` command for Codex and OpenCode history.
+
+## Install from crates.io
+
+Install the package with a current stable Rust toolchain:
+
+```sh
+cargo install --locked --registry crates-io kitrun
+kitrun --version
+```
+
+Cargo puts the executable in `~/.cargo/bin` by default. Add that directory to your `PATH`.
+
+## Install from source
+
+Clone the repository using an account with access. Install mise, then run:
+
+```sh
+git clone https://github.com/instinct-1/kitrun-cli.git
+cd kitrun-cli
+mise install rust
+mise exec -- cargo install --locked --path .
+kitrun --version
+```
 
 ## Install a release
 
@@ -30,6 +53,14 @@ install -m 755 kitrun ~/.local/bin/kitrun
 
 On Linux, use `sha256sum -c -` in the checksum pipeline. Add `~/.local/bin` to your `PATH` if needed, then run `kitrun --version`.
 
+## Update Kitrun
+
+Kitrun 0.2.0 adds `kitrun update`. If you have the 0.1.0 archive, install 0.2.0 first. Run `kitrun update` to check crates.io immediately. If a newer stable version exists, Kitrun installs it at the active executable's location. This works before init and requires curl, Cargo, a Rust toolchain and permission to write to the installation directory. Archive users can also download a new archive.
+
+Before an interactive harness launch, Kitrun checks at most once per day. Type `y` to install the offered version for the next invocation. Press Enter or wait five seconds to skip and continue. An offline registry does not prevent the harness from starting.
+
+Dry runs, redirected streams, CI and recognized agent sessions skip automatic checks. Set `KITRUN_NO_UPDATE_CHECK=1` in other automation, including agents that allocate a terminal. The explicit command still works.
+
 ## Initialise and preview
 
 ```sh
@@ -52,13 +83,3 @@ Set `skillsDir` and `profilesDir` to your own directories. Relative paths resolv
 ```
 
 Start with a single profile. Compare a bare preview with a selected preview before adding it to your harness defaults. Move provider settings from a shell alias into a [target](targets.md). Native sign-in and permission prompts remain part of the installed harness.
-
-## Build from source
-
-From a checkout with mise installed:
-
-```sh
-mise install
-mise exec -- cargo build --release --locked
-./target/release/kitrun --version
-```

@@ -61,3 +61,6 @@ terms:
   - term: thread adoption
     definition: The first successful Kitrun resume of an accessible native conversation that Kitrun did not previously track.
     see: [managed thread]
+
+  - term: stable release
+    definition: A published Kitrun version on crates.io with no prerelease suffix and no yank flag.
