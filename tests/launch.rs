@@ -1158,6 +1158,68 @@ fn grok_selects_personal_paths_by_folder_or_native_alias() {
 }
 
 #[test]
+fn grok_ignores_personal_skill_symlink_targets_outside_native_roots() {
+    let f = Fixture::new();
+    f.ok(&["init"]);
+    f.skill("dotfiles/shared", "local");
+    f.skill("dotfiles/external", "linked");
+    f.skill("dotfiles/external", "ignored");
+    fs::create_dir_all(f.dir.join(".claude")).unwrap();
+    std::os::unix::fs::symlink(f.dir.join("dotfiles/shared"), f.dir.join(".claude/skills"))
+        .unwrap();
+    for name in ["linked", "ignored"] {
+        std::os::unix::fs::symlink(
+            f.dir.join("dotfiles/external").join(name),
+            f.dir.join("dotfiles/shared").join(name),
+        )
+        .unwrap();
+    }
+    fs::create_dir(f.dir.join(".claude/commands")).unwrap();
+    let command = f.dir.join("dotfiles/command.md");
+    fs::write(&command, "A command").unwrap();
+    std::os::unix::fs::symlink(&command, f.dir.join(".claude/commands/command.md")).unwrap();
+    let command = command.canonicalize().unwrap();
+    fs::create_dir_all(f.dir.join(".grok")).unwrap();
+    fs::write(
+        f.dir.join(".grok/config.toml"),
+        "[skills]\nignore = [\"~/.claude/skills/ignored\"]\n",
+    )
+    .unwrap();
+    f.script("grok", "#!/bin/sh\ncat \"$GROK_HOME/config.toml\"\n");
+
+    for selection in ["--skills=", "--skills=linked"] {
+        let config = f
+            .ok(&["grok", selection])
+            .parse::<toml_edit::DocumentMut>()
+            .unwrap();
+        let ignores = config["skills"]["ignore"].as_array().unwrap();
+        assert!(ignores.iter().any(|item| item.as_str() == command.to_str()));
+        for name in ["linked", "ignored"] {
+            let target = f.dir.join("dotfiles/external").join(name).join("SKILL.md");
+            let target = target.canonicalize().unwrap();
+            assert!(ignores.iter().any(|item| item.as_str() == target.to_str()));
+        }
+        let paths = config["skills"]["paths"].as_array().unwrap();
+        if selection == "--skills=linked" {
+            assert_eq!(paths.len(), 1);
+            assert!(
+                paths
+                    .get(0)
+                    .unwrap()
+                    .as_str()
+                    .unwrap()
+                    .ends_with("/kitrun-skills/linked/SKILL.md")
+            );
+        } else {
+            assert!(paths.is_empty());
+        }
+    }
+    let output = f.run(&["grok", "--skills=ignored", "--dry-run"]);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("skill ignored not found"));
+}
+
+#[test]
 fn grok_rejects_only_active_native_vendor_hook_conflicts() {
     let f = Fixture::new();
     f.ok(&["init"]);

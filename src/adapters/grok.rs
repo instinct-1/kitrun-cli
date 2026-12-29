@@ -131,7 +131,12 @@ pub(super) fn prepare(
             if plan.selection.skills.is_some() {
                 for vendor in [".agents", ".claude", ".cursor", ".codex"] {
                     for folder in ["commands", "skills"] {
-                        ignore.push(home.join(vendor).join(folder).to_string_lossy().as_ref());
+                        let root = home.join(vendor).join(folder);
+                        ignore.push(root.to_string_lossy().as_ref());
+                        // Grok matches ignores against resolved manifest paths.
+                        for manifest in crate::grok_skills::escaping_manifests(&root) {
+                            ignore.push(manifest.to_string_lossy().as_ref());
+                        }
                     }
                 }
             }

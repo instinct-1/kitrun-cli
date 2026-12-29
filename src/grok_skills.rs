@@ -78,6 +78,33 @@ pub(crate) fn ignored(path: &Path, ignores: &[PathBuf]) -> Result<bool> {
     Ok(ignores.iter().any(|ignore| path.starts_with(ignore)))
 }
 
+pub(crate) fn escaping_manifests(root: &Path) -> BTreeSet<PathBuf> {
+    let commands = root.ends_with("commands");
+    let Ok(root) = root.canonicalize() else {
+        return BTreeSet::new();
+    };
+    let mut escapes = BTreeSet::new();
+    let mut visited = BTreeSet::new();
+    let mut pending = vec![root.clone()];
+    while let Some(path) = pending.pop() {
+        let Ok(resolved) = path.canonicalize() else {
+            continue;
+        };
+        if resolved.is_dir() && visited.insert(resolved.clone()) {
+            if let Ok(entries) = fs::read_dir(resolved) {
+                pending.extend(entries.flatten().map(|entry| entry.path()));
+            }
+        } else if (path.file_name().is_some_and(|name| name == "SKILL.md")
+            || (commands && path.extension().is_some_and(|extension| extension == "md")))
+            && resolved.is_file()
+            && !resolved.starts_with(&root)
+        {
+            escapes.insert(resolved);
+        }
+    }
+    escapes
+}
+
 pub(crate) fn discover(
     roots: &[Root],
     personal_roots: &[PathBuf],
