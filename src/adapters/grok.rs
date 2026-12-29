@@ -385,20 +385,12 @@ fn launch_instructions(
     // current selection separately while preserving those historical messages.
     if resume_id.is_some() && plan.manage_skills {
         text.push_str(
-            "\n\nCurrent session skills (this selection replaces earlier skill listings):\n",
+            "\n\nDisregard skill listings from earlier turns. These paths are candidates for this launch. \
+             Use only skills enabled in Grok's current registry and respect its trust decisions.\n",
         );
         for skill in &plan.skills {
             let path = skill.path.join("SKILL.md");
-            let manifest = fs::read_to_string(&path)
-                .with_context(|| format!("reading Grok skill {}", path.display()))?;
             text.push_str(&format!("\n{}: {}\n", skill.name, path.display()));
-            let mut lines = manifest.lines();
-            if lines.next().is_some_and(|line| line.trim() == "---") {
-                for line in lines.map_while(|line| (line.trim() != "---").then_some(line)) {
-                    text.push_str(line);
-                    text.push('\n');
-                }
-            }
         }
     }
     if !text.is_empty() {

@@ -1063,6 +1063,8 @@ fn grok_preserves_configured_roots_by_scope_on_launch_and_resume() {
                         "{prompt}"
                     );
                 }
+                assert!(prompt.contains("Grok's current registry"));
+                assert!(!prompt.contains("description: custom name"));
                 assert!(!prompt.contains("ignored/SKILL.md"));
                 assert!(!prompt.contains(".config/kitrun/skills/absolute-alias"));
             }
