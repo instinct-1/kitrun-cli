@@ -83,3 +83,7 @@
 - **Pass:** Package verification and trusted authentication succeed. The upload step is skipped.
 - **Evidence:** Workflow run recorded below.
 - **Scope:** Distribution
+
+Verified the preflight against absent and published versions, a mismatched tag, and an HTTP 503 response. The manual Linux run passed the test suite, built the package, obtained a short-lived crates.io token and skipped the upload. [GitHub Actions run 52471155212](https://github.com/instinct-1/kitrun-cli/actions/runs/52471155212)
+
+Executed the Introduction command against a disposable Codex thread index with matching profiles. The preview selected the three expected skills and resolved the requested model.

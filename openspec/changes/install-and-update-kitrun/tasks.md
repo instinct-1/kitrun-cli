@@ -11,4 +11,4 @@
 
 ## 3. Release automation
 
-- [ ] 3.1 Register the trusted publisher and verify authentication with a manual GitHub Actions run.
+- [x] 3.1 Register the trusted publisher and verify authentication with a manual GitHub Actions run.
