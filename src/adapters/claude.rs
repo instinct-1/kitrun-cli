@@ -73,7 +73,7 @@ pub(super) fn prepare(
             settings = crate::config::read_json(path)?;
         }
         if plan.manage_hooks {
-            settings.remove("disableAllHooks");
+            settings.insert("disableAllHooks".into(), Value::Bool(false));
             settings.insert("hooks".into(), Value::Object(hooks(plan)?));
         }
     }
