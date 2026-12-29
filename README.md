@@ -85,6 +85,8 @@ To install content interactively, launch `kitrun codex -s profile:kitrun-admin` 
 
 The resume picker lists Kitrun sessions for the current harness and worktree. An explicit native ID can adopt a conversation into Kitrun. Keep Kitrun's state directory and the harness history files when moving a machine. Codex's native index can refer to conversation files in Kitrun's state directory.
 
+Kitrun associates one native conversation with each launch. If you create another conversation inside the harness, use its exact native ID to adopt it. If Codex exposes multiple primary rollouts before Kitrun can identify the initial conversation, use an exact ID for each conversation you want to adopt.
+
 Use `kitrun codex --resume` for the picker or pass the native thread ID to resume directly. On resume, `--reset skills,repo-skills` restores current personal skill defaults and repository discovery while retaining other saved choices. Later resumes follow the current defaults for those categories. You can also reset hooks, instructions, target, or model. Explicit flags take precedence over resets.
 
 Codex reviews selected hook profiles through its native trust prompt on each launch. Kitrun creates a new hook file for each launch and does not carry selected-hook approvals forward.

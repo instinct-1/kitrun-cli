@@ -159,6 +159,13 @@ Kitrun SHALL restore saved target, model name, and content selections on resume 
 
 Kitrun SHALL associate a managed launch with its native thread ID as soon as the harness exposes it. After interruption, the last completed turn SHALL remain resumable without a clean exit. On adoption or resume, Kitrun SHALL save selections when it observes a new completed turn on that exact thread. A successful native exit also confirms an eligible thread. An interruption before either event SHALL preserve the previous record.
 
+#### Scenario: Create another thread inside a managed launch
+
+- **WHEN** the user starts another thread with a native command after Kitrun identifies the initial thread
+- **THEN** the picker keeps the initial association. The user can adopt the additional thread by its exact accessible ID.
+- **WHEN** multiple primary Codex rollouts appear before Kitrun can identify the initial thread
+- **THEN** Kitrun reports the ambiguity. The user can adopt each thread by its exact accessible ID.
+
 #### Scenario: Resume after forced interruption
 
 - **WHEN** a harness process terminates while a later turn is in progress
