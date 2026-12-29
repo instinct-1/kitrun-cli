@@ -1,0 +1,49 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.02s
+     Running unittests src/main.rs (target/debug/deps/kitrun-b8bff36c277e7d77)
+
+running 13 tests
+test config::tests::relative_paths_and_missing_variables ... ok
+test config::tests::selector_validation_and_splitting ... ok
+test config::tests::jsonc_preserves_strings_and_removes_comments ... ok
+test history::tests::keys_and_sql_are_safe ... ok
+test history::tests::isolated_rollouts_find_only_valid_ids ... ok
+test history::tests::kimi_hooks_identify_only_their_own_run ... ok
+test history::tests::picker_retries_and_cancels ... ok
+test adapters::tests::kimi_exposes_effective_skills_in_a_private_directory ... ok
+test run_files::tests::grok_leader_keeps_private_config_and_shared_history ... ok
+test adapters::tests::native_identity_and_private_opencode_server ... ok
+test history::tests::only_supported_harnesses_get_preassigned_ids ... ok
+test history::tests::picker_filters_linked_worktrees_and_stale_records ... ok
+test history::tests::batched_sqlite_lookup_preserves_large_history_eligibility ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/launch.rs (target/debug/deps/launch-7700f9ed9c7f723f)
+
+running 24 tests
+test explicit_empty_skills_skip_personal_discovery_and_keep_repository_skills ... ok
+test invalid_selector_and_unsupported_hook_stop_launch ... ok
+test bundled_admin_rejects_yaml_aliases_in_selected_and_native_skills ... ok
+test explicit_setup_and_bundled_admin ... ok
+test bundled_admin_stages_embedded_bytes_even_if_init_cache_was_modified ... ok
+test preview_reports_native_arguments_without_rendering_values ... ok
+test preview_identifies_native_model_and_missing_mappings_stop_before_helpers ... ok
+test ambiguous_and_unmatched_category_selectors_fail_before_launch ... ok
+test preview_and_launch_agree_on_adapter_target_errors ... ok
+test bundled_admin_rejects_profile_and_installer_collisions ... ok
+test configured_paths_are_independent_of_worktree_and_missing_variables_fail_early ... ok
+test preview_and_launch_reject_invalid_hook_profiles_before_staging ... ok
+test repeatable_selections_preserve_registration_order_and_deduplicate_skills ... ok
+test preview_and_launch_reject_invalid_native_configs_before_staging ... ok
+test recursive_globs_match_zero_or_more_categories_for_all_content ... ok
+test claude_preserves_hook_disable_settings_and_rejects_conflicts ... ok
+test target_defaults_take_precedence_over_harness_model ... ok
+test strict_kitrun_settings_report_unknown_fields_in_preview_and_launch ... ok
+test disposable_files_are_cleaned_without_moving_codex_history ... ok
+test discover_categories_and_expand_skill_globs ... ok
+test resolution_and_real_launch_agree ... ok
+test resume_resolves_current_profile_and_preserves_other_saved_selections ... ok
+test launcher_interruption_defers_cleanup_until_native_child_exits ... ok
+test interrupted_codex_resume_saves_only_after_a_new_turn_on_the_exact_thread ... ok
+
+test result: ok. 24 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
