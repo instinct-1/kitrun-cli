@@ -729,6 +729,9 @@ fn claude_preserves_hook_disable_settings_and_rejects_conflicts() {
     .unwrap();
     f.script("claude", "#!/bin/sh\nwhile [ \"$#\" -gt 0 ]; do\n  if [ \"$1\" = --settings ]; then cat \"$2\"; exit; fi\n  shift\ndone\nexit 2\n");
     assert_rejected_before_staging(&f, &["claude", "-H", "marker"], "disableAllHooks");
+    fs::write(&settings, r#"{"disableAllHooks":"true"}"#).unwrap();
+    assert_rejected_before_staging(&f, &["claude", "-H", "marker"], "must be a boolean");
+    fs::write(&settings, r#"{"disableAllHooks":true}"#).unwrap();
     let overlay: Value = serde_json::from_str(&f.ok(&["claude", "--hooks="])).unwrap();
     assert_eq!(overlay["disableAllHooks"], true);
     assert_eq!(overlay["hooks"], json!({}));

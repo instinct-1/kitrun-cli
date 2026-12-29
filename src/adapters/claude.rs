@@ -155,7 +155,12 @@ fn launch_settings(command: &mut Command, plan: &Plan) -> Result<LaunchSettings>
         // A content selection must never grant permission to run hooks.
         // Omit inherited false so the generated high-priority overlay cannot
         // re-enable hooks that a project or a managed policy disabled.
-        let base_disabled = settings.get("disableAllHooks") == Some(&Value::Bool(true));
+        let base_disabled = plan
+            .base_config
+            .as_deref()
+            .map(|path| hooks_disabled(&settings, path))
+            .transpose()?
+            .unwrap_or(false);
         if !base_disabled {
             settings.remove("disableAllHooks");
         }
@@ -215,6 +220,17 @@ fn launch_settings(command: &mut Command, plan: &Plan) -> Result<LaunchSettings>
     })
 }
 
+fn hooks_disabled(settings: &Map<String, Value>, path: &Path) -> Result<bool> {
+    match settings.get("disableAllHooks") {
+        None => Ok(false),
+        Some(Value::Bool(value)) => Ok(*value),
+        Some(_) => bail!(
+            "Claude disableAllHooks in {} must be a boolean",
+            path.display()
+        ),
+    }
+}
+
 fn check_hook_settings(cwd: &Path) -> Result<()> {
     let root = crate::history::worktree(cwd)?;
     let mut paths = Vec::new();
@@ -243,7 +259,7 @@ fn check_hook_settings(cwd: &Path) -> Result<()> {
     }
     for path in paths.into_iter().filter(|p| p.is_file()) {
         let settings: Map<String, Value> = crate::config::read_json(&path)?;
-        if settings.get("disableAllHooks") == Some(&Value::Bool(true)) {
+        if hooks_disabled(&settings, &path)? {
             bail!(
                 "Claude disableAllHooks in {} conflicts with the selected hook profiles",
                 path.display()

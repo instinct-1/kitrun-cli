@@ -92,7 +92,7 @@ pub fn init(profiles_dir: Option<&Path>) -> Result<()> {
     };
     let settings = serde_json::json!({"skillsDir": "skills", "profilesDir": profile_value});
     use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     let document = serde_json::to_string_pretty(&settings)?;
     let pending = base.join(format!(".settings-{}", uuid::Uuid::new_v4()));
     let mut file = fs::OpenOptions::new()
@@ -108,9 +108,18 @@ pub fn init(profiles_dir: Option<&Path>) -> Result<()> {
     })();
     fs::remove_file(&pending)?;
     publish?;
+    let mut first_installed = None;
     for harness in HARNESSES {
-        let installed = env::var_os("PATH")
-            .is_some_and(|p| env::split_paths(&p).any(|d| d.join(harness).is_file()));
+        let installed = env::var_os("PATH").is_some_and(|p| {
+            env::split_paths(&p).any(|d| {
+                d.join(harness)
+                    .metadata()
+                    .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+            })
+        });
+        if installed {
+            first_installed.get_or_insert(harness);
+        }
         let native = native_base(harness)?;
         println!(
             "{harness}: {}{}",
@@ -121,6 +130,14 @@ pub fn init(profiles_dir: Option<&Path>) -> Result<()> {
         );
     }
     println!("Created {}", path.display());
+    if let Some(harness) = first_installed {
+        println!("Preview your settings with 'kitrun {harness} --dry-run'.");
+        println!(
+            "Start a session with 'kitrun {harness}', or load the installers with 'kitrun {harness} -s profile:kitrun-admin'."
+        );
+    } else {
+        println!("Install a supported harness on PATH, then run 'kitrun <harness> --dry-run'.");
+    }
     Ok(())
 }
 
@@ -318,6 +335,15 @@ pub fn resolve(harness: &str, cwd: &Path, selection: &Selection) -> Result<Plan>
         bail!("Kitrun is not configured; run kitrun init");
     }
     let settings: Settings = read_json(&settings_path)?;
+    for name in settings
+        .harnesses
+        .keys()
+        .chain(settings.targets.values().flat_map(|t| t.harnesses.keys()))
+    {
+        if !HARNESSES.contains(&name.as_str()) {
+            bail!("unknown harness {name} in {}", settings_path.display());
+        }
+    }
     let base = settings_path.parent().unwrap();
     let skills_dir = path_value(
         settings
