@@ -1217,6 +1217,33 @@ fn grok_ignores_personal_skill_symlink_targets_outside_native_roots() {
     let output = f.run(&["grok", "--skills=ignored", "--dry-run"]);
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("skill ignored not found"));
+    let repository = f.dir.join("repo/.agents/skills");
+    fs::create_dir_all(&repository).unwrap();
+    std::os::unix::fs::symlink(
+        f.dir.join("dotfiles/external/linked"),
+        repository.join("linked"),
+    )
+    .unwrap();
+    for args in [
+        &["grok", "--skills=", "--dry-run"][..],
+        &["grok", "--skills="][..],
+    ] {
+        let output = f.run(args);
+        assert!(!output.status.success());
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            error.contains("cannot preserve repository skill linked"),
+            "{error}"
+        );
+        assert!(error.contains("native paths overlap"), "{error}");
+    }
+    f.ok(&[
+        "grok",
+        "--skills=linked",
+        "--ignore",
+        "repo-skills",
+        "--dry-run",
+    ]);
 }
 
 #[test]

@@ -45,6 +45,8 @@ pub struct Plan {
     pub skills: Vec<Source>,
     pub shadowed_skills: Vec<Source>,
     pub manage_skills: bool,
+    #[serde(skip)]
+    pub grok_skill_ignores: Vec<PathBuf>,
     pub hooks: Vec<Source>,
     pub manage_hooks: bool,
     pub instructions: Vec<Source>,

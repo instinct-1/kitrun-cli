@@ -78,7 +78,57 @@ pub(crate) fn ignored(path: &Path, ignores: &[PathBuf]) -> Result<bool> {
     Ok(ignores.iter().any(|ignore| path.starts_with(ignore)))
 }
 
-pub(crate) fn escaping_manifests(root: &Path) -> BTreeSet<PathBuf> {
+pub(crate) fn scope_ignores(plan: &crate::model::Plan, home: &Path) -> Result<Vec<PathBuf>> {
+    let mut paths = BTreeSet::new();
+    let mut exclude_vendor = |scope: &Path, vendor: &str| {
+        for folder in ["commands", "skills"] {
+            let root = scope.join(vendor).join(folder);
+            paths.extend(escaping_manifests(&root));
+            paths.insert(root);
+        }
+    };
+    if plan.selection.skills.is_some() {
+        for vendor in [".agents", ".claude", ".cursor", ".codex"] {
+            exclude_vendor(home, vendor);
+        }
+    }
+    if plan.selection.ignore_repo_skills {
+        let root = crate::history::worktree(&plan.cwd)?;
+        for ancestor in plan.cwd.ancestors().take_while(|p| p.starts_with(&root)) {
+            for vendor in [".agents", ".claude", ".cursor", ".grok", ".codex"] {
+                exclude_vendor(ancestor, vendor);
+            }
+        }
+    }
+    paths.extend(plan.shadowed_skills.iter().map(|s| s.path.clone()));
+    // Native path ignores apply to every spelling of the same file.
+    let exclusions: Vec<_> = paths
+        .iter()
+        .filter_map(|path| path.canonicalize().ok().map(|resolved| (path, resolved)))
+        .collect();
+    for skill in &plan.skills {
+        if skill.origin == "repository"
+            || (skill.origin == "native" && plan.selection.skills.is_none())
+        {
+            let manifest = skill.path.join("SKILL.md").canonicalize()?;
+            if let Some((excluded, _)) = exclusions
+                .iter()
+                .find(|(_, path)| manifest.starts_with(path))
+            {
+                anyhow::bail!(
+                    "Grok cannot preserve {} skill {} at {} while excluding {}: the native paths overlap",
+                    skill.origin,
+                    skill.name,
+                    skill.path.display(),
+                    excluded.display()
+                );
+            }
+        }
+    }
+    Ok(paths.into_iter().collect())
+}
+
+fn escaping_manifests(root: &Path) -> BTreeSet<PathBuf> {
     let commands = root.ends_with("commands");
     let Ok(root) = root.canonicalize() else {
         return BTreeSet::new();

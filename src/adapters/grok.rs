@@ -128,40 +128,8 @@ pub(super) fn prepare(
                 .and_then(|item| item.as_array())
                 .cloned()
                 .unwrap_or_default();
-            if plan.selection.skills.is_some() {
-                for vendor in [".agents", ".claude", ".cursor", ".codex"] {
-                    for folder in ["commands", "skills"] {
-                        let root = home.join(vendor).join(folder);
-                        ignore.push(root.to_string_lossy().as_ref());
-                        // Grok matches ignores against resolved manifest paths.
-                        for manifest in crate::grok_skills::escaping_manifests(&root) {
-                            ignore.push(manifest.to_string_lossy().as_ref());
-                        }
-                    }
-                }
-            }
-            if plan.selection.ignore_repo_skills {
-                let root = plan
-                    .cwd
-                    .ancestors()
-                    .find(|p| p.join(".git").exists())
-                    .unwrap_or(&plan.cwd);
-                for ancestor in plan.cwd.ancestors().take_while(|p| p.starts_with(root)) {
-                    for vendor in [".agents", ".claude", ".cursor", ".grok", ".codex"] {
-                        for folder in ["commands", "skills"] {
-                            ignore.push(
-                                ancestor
-                                    .join(vendor)
-                                    .join(folder)
-                                    .to_string_lossy()
-                                    .as_ref(),
-                            );
-                        }
-                    }
-                }
-            }
-            for skill in &plan.shadowed_skills {
-                ignore.push(skill.path.to_string_lossy().as_ref());
+            for path in &plan.grok_skill_ignores {
+                ignore.push(path.to_string_lossy().as_ref());
             }
             let stage = dir.join("kitrun-skills");
             for skill in plan.skills.iter().filter(|s| {

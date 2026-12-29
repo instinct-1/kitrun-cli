@@ -128,6 +128,7 @@ mod tests {
             credentials: BTreeMap::new(),
             skills: vec![],
             shadowed_skills: vec![],
+            grok_skill_ignores: Vec::new(),
             manage_skills: false,
             hooks: vec![],
             manage_hooks: false,

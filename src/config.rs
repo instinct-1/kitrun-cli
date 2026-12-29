@@ -872,7 +872,7 @@ pub fn resolve(harness: &str, cwd: &Path, selection: &Selection) -> Result<Plan>
         target: target.clone(),
         model: model_name.clone(),
     };
-    Ok(Plan {
+    let mut plan = Plan {
         harness: harness.into(),
         cwd: cwd.to_path_buf(),
         settings_path,
@@ -888,11 +888,16 @@ pub fn resolve(harness: &str, cwd: &Path, selection: &Selection) -> Result<Plan>
         skills: selected.into_values().collect(),
         shadowed_skills,
         manage_skills,
+        grok_skill_ignores: Vec::new(),
         hooks,
         manage_hooks,
         instructions,
         selection: effective,
-    })
+    };
+    if harness == "grok" && manage_skills {
+        plan.grok_skill_ignores = crate::grok_skills::scope_ignores(&plan, &home()?)?;
+    }
+    Ok(plan)
 }
 
 #[cfg(test)]
