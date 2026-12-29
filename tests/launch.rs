@@ -2090,3 +2090,104 @@ fn resume_preview_uses_pending_association_without_persisting_history() {
     assert!(history.is_dir());
     assert_eq!(f.ok(&["codex", "--resume", id, "--dry-run"]), exact);
 }
+
+#[test]
+fn repository_manifest_identity_shadows_personal_aliases() {
+    let f = Fixture::new();
+    f.ok(&["init"]);
+    let personal = ".config/kitrun/skills";
+    let repository = "repo/.agents/skills";
+    for (root, folder) in [(personal, "one"), (personal, "two"), (repository, "winner")] {
+        f.skill(root, folder);
+        fs::write(
+            f.dir.join(root).join(folder).join("SKILL.md"),
+            "---\nname: palette-guide\n---\n",
+        )
+        .unwrap();
+    }
+    let preview: serde_json::Value =
+        serde_json::from_str(&f.ok(&["codex", "-s", "one,two", "--dry-run"])).unwrap();
+    let skills = preview["skills"].as_array().unwrap();
+    assert_eq!(skills.len(), 1);
+    assert_eq!(skills[0]["name"], "winner");
+    assert_eq!(preview["shadowedSkills"].as_array().unwrap().len(), 2);
+    f.skill(repository, "duplicate");
+    fs::write(
+        f.dir.join(repository).join("duplicate/SKILL.md"),
+        "---\nname: palette-guide\n---\n",
+    )
+    .unwrap();
+    let output = f.run(&["codex", "-s", "one", "--dry-run"]);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("palette-guide"));
+    f.script("codex", "#!/bin/sh\nexit 0\n");
+    f.ok(&["codex"]);
+}
+
+#[test]
+fn skill_profiles_expand_deep_shared_subtrees_once() {
+    let f = Fixture::new();
+    f.ok(&["init"]);
+    f.skill(".config/kitrun/skills", "leaf");
+    let profiles = f.dir.join(".config/kitrun/profiles/skills");
+    for index in 0..2400 {
+        let next = index + 1;
+        let members = if next == 2400 {
+            r#"["leaf"]"#.to_owned()
+        } else if index < 30 {
+            format!(r#"["profile:p{next}", "profile:alias{index}"]"#)
+        } else {
+            format!(r#"["profile:p{next}"]"#)
+        };
+        fs::write(profiles.join(format!("p{index}.jsonc")), members).unwrap();
+        if index < 30 {
+            fs::write(
+                profiles.join(format!("alias{index}.jsonc")),
+                format!(r#"["profile:p{next}"]"#),
+            )
+            .unwrap();
+        }
+    }
+    let preview: serde_json::Value =
+        serde_json::from_str(&f.ok(&["codex", "-s", "profile:p0,profile:p30", "--dry-run"]))
+            .unwrap();
+    assert_eq!(preview["skills"].as_array().unwrap()[0]["name"], "leaf");
+}
+
+#[test]
+fn claude_disables_excluded_repository_folder_and_manifest_names() {
+    let f = Fixture::new();
+    f.ok(&["init"]);
+    for (root, folder) in [
+        (".config/kitrun/skills", "personal-alias"),
+        ("repo/.claude/skills", "project-alias"),
+    ] {
+        f.skill(root, folder);
+        fs::write(
+            f.dir.join(root).join(folder).join("SKILL.md"),
+            "---\nname: shared-name\n---\n",
+        )
+        .unwrap();
+    }
+    f.script(
+        "claude",
+        r#"#!/bin/sh
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --plugin-dir)
+            [ -f "$2/skills/personal-alias/SKILL.md" ] || exit 2
+            plugin=yes
+            shift ;;
+        --settings) cat "$2"; shift ;;
+    esac
+    shift
+done
+[ "$plugin" = yes ]
+"#,
+    );
+    let overlay: Value =
+        serde_json::from_str(&f.ok(&["claude", "-s", "personal-alias", "--ignore", "repo-skills"]))
+            .unwrap();
+    assert_eq!(overlay["skillOverrides"]["project-alias"], "off");
+    assert_eq!(overlay["skillOverrides"]["shared-name"], "off");
+}

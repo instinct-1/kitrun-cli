@@ -29,7 +29,9 @@ pub(super) fn prepare(
     }
     let plugin = run_dir.join("claude-plugin");
     for skill in &plan.skills {
-        if excluded.contains(&skill.name) {
+        if excluded.contains(&skill.name)
+            || (!excluded.is_empty() && excluded.contains(&config::skill_identity(skill)?))
+        {
             // A distinct namespace allows the personal copy while the plain
             // repository skill name is disabled.
             copy_skill(skill, &plugin.join("skills"))?;
@@ -231,11 +233,25 @@ fn launch_settings(command: &mut Command, plan: &Plan) -> Result<LaunchSettings>
         }
     }
 
-    let excluded = if plan.selection.ignore_repo_skills {
+    let mut excluded = if plan.selection.ignore_repo_skills {
         repository_skill_names(&plan.cwd)?
     } else {
         Vec::new()
     };
+    if plan.manage_skills {
+        for skill in plan.shadowed_skills.iter().filter(|skill| {
+            skill.origin == "repository"
+                && skill
+                    .path
+                    .parent()
+                    .is_some_and(|p| p.ends_with(".claude/skills"))
+        }) {
+            excluded.push(skill.name.clone());
+            excluded.push(config::skill_identity(skill)?);
+        }
+    }
+    excluded.sort();
+    excluded.dedup();
     if !excluded.is_empty() {
         let overrides = overlay.entry("skillOverrides").or_insert_with(|| json!({}));
         let overrides = overrides
@@ -361,8 +377,10 @@ fn repository_skill_names(cwd: &Path) -> Result<Vec<String>> {
         if dir.is_dir() {
             for entry in fs::read_dir(dir)? {
                 let entry = entry?;
-                if entry.path().join("SKILL.md").is_file() {
+                let path = entry.path();
+                if path.join("SKILL.md").is_file() {
                     names.push(entry.file_name().to_string_lossy().into_owned());
+                    names.extend(crate::admin::native_name(&path)?);
                 }
             }
         }

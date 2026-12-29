@@ -154,6 +154,9 @@ pub(super) fn prepare(
                     }
                 }
             }
+            for skill in &plan.shadowed_skills {
+                ignore.push(skill.path.to_string_lossy().as_ref());
+            }
             let stage = dir.join("kitrun-skills");
             for skill in plan.skills.iter().filter(|s| s.origin != "repository") {
                 copy_skill(skill, &stage)?;

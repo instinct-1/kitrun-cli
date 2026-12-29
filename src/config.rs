@@ -289,7 +289,7 @@ fn native_skill_roots(harness: &str) -> Result<Vec<PathBuf>> {
     })
 }
 fn add_skill(
-    map: &mut BTreeMap<String, Source>,
+    map: &mut BTreeMap<(String, PathBuf), Source>,
     name: &str,
     path: PathBuf,
     origin: &str,
@@ -301,7 +301,7 @@ fn add_skill(
         );
     }
     map.insert(
-        name.to_owned(),
+        (name.to_owned(), path.clone()),
         Source {
             name: name.into(),
             path,
@@ -329,37 +329,90 @@ fn list_skills(root: &Path) -> Result<Vec<(String, PathBuf)>> {
 fn expand_profile(
     name: &str,
     profiles: &Path,
-    stack: &mut Vec<String>,
+    completed: &mut BTreeSet<String>,
     expanded: &mut Vec<String>,
     bundled: &mut bool,
 ) -> Result<()> {
-    valid_name(name)?;
-    if stack.iter().any(|item| item == name) {
-        stack.push(name.to_owned());
-        bail!("skill profile cycle: {}", stack.join(" -> "));
+    enum Visit {
+        Profile(String),
+        Skill(String),
+        Done(String),
     }
-    let path = profiles.join("skills").join(format!("{name}.jsonc"));
-    if name == crate::admin::PROFILE {
-        if path.is_file() {
-            bail!(
-                "embedded profile:{name} conflicts with configured profile {}",
-                path.display()
-            );
+
+    let mut pending = vec![Visit::Profile(name.to_owned())];
+    let mut stack = Vec::new();
+    let mut active = BTreeSet::new();
+    while let Some(visit) = pending.pop() {
+        let name = match visit {
+            Visit::Profile(name) => name,
+            Visit::Skill(selector) => {
+                expanded.push(selector);
+                continue;
+            }
+            Visit::Done(name) => {
+                stack.pop();
+                active.remove(&name);
+                completed.insert(name);
+                continue;
+            }
+        };
+        if completed.contains(&name) {
+            continue;
         }
-        *bundled = true;
-        return Ok(());
-    }
-    stack.push(name.to_owned());
-    let members: Vec<String> =
-        read_json(&path).with_context(|| format!("reading skill profile {}", path.display()))?;
-    for member in names(&members) {
-        if let Some(nested) = member.strip_prefix("profile:") {
-            expand_profile(nested, profiles, stack, expanded, bundled)?;
-        } else {
-            expanded.push(member);
+        valid_name(&name)?;
+        if !active.insert(name.clone()) {
+            stack.push(name);
+            bail!("skill profile cycle: {}", stack.join(" -> "));
         }
+        let path = profiles.join("skills").join(format!("{name}.jsonc"));
+        if name == crate::admin::PROFILE {
+            if path.is_file() {
+                bail!(
+                    "embedded profile:{name} conflicts with configured profile {}",
+                    path.display()
+                );
+            }
+            *bundled = true;
+            active.remove(&name);
+            completed.insert(name);
+            continue;
+        }
+        let members: Vec<String> = read_json(&path)
+            .with_context(|| format!("reading skill profile {}", path.display()))?;
+        stack.push(name.clone());
+        pending.push(Visit::Done(name));
+        pending.extend(names(&members).into_iter().rev().map(|member| {
+            if let Some(nested) = member.strip_prefix("profile:") {
+                Visit::Profile(nested.to_owned())
+            } else {
+                Visit::Skill(member)
+            }
+        }));
     }
-    stack.pop();
+    Ok(())
+}
+
+pub(crate) fn skill_identity(skill: &Source) -> Result<String> {
+    if skill.origin == "built-in" {
+        return Ok(skill.name.clone());
+    }
+    Ok(crate::admin::native_name(&skill.path)?.unwrap_or_else(|| skill.name.clone()))
+}
+
+fn check_skill_conflict<'a>(
+    identities: &mut BTreeMap<String, &'a Source>,
+    name: String,
+    skill: &'a Source,
+) -> Result<()> {
+    if let Some(previous) = identities.insert(name.clone(), skill)
+        && previous.path != skill.path
+    {
+        bail!(
+            "conflicting skills named {name}: {} and {}",
+            previous.path.display(),
+            skill.path.display()
+        );
+    }
     Ok(())
 }
 
@@ -479,7 +532,7 @@ pub fn resolve(harness: &str, cwd: &Path, selection: &Selection) -> Result<Plan>
     let manage_skills = chosen_skills.is_some() || selection.ignore_repo_skills;
     let chosen_hooks = selection.hooks.clone().or_else(|| hc.hooks.clone());
     let manage_hooks = chosen_hooks.is_some();
-    let mut selected = BTreeMap::<String, Source>::new();
+    let mut selected = BTreeMap::<(String, PathBuf), Source>::new();
     let native_roots = native_skill_roots(harness)?;
     let mut bundled_admin = false;
     let skill_selectors = chosen_skills.as_ref().map(|choices| names(choices));
@@ -489,6 +542,7 @@ pub fn resolve(harness: &str, cwd: &Path, selection: &Selection) -> Result<Plan>
     {
         let index = ContentIndex::discover(&skills_dir, ContentKind::Skill)?;
         let mut expanded = Vec::new();
+        let mut completed_profiles = BTreeSet::new();
         for selector in choices.iter().cloned() {
             let (kind, name) = if let Some(n) = selector.strip_prefix("skill:") {
                 ("skill", n)
@@ -514,7 +568,7 @@ pub fn resolve(harness: &str, cwd: &Path, selection: &Selection) -> Result<Plan>
                 expand_profile(
                     name,
                     &profiles_dir,
-                    &mut Vec::new(),
+                    &mut completed_profiles,
                     &mut expanded,
                     &mut bundled_admin,
                 )?;
@@ -530,28 +584,7 @@ pub fn resolve(harness: &str, cwd: &Path, selection: &Selection) -> Result<Plan>
                     let name = relative.rsplit('/').next().unwrap();
                     let variant = root.join(harness);
                     let path = if variant.exists() { variant } else { root };
-                    if selected.values().any(|skill| skill.path == path) {
-                        continue;
-                    }
-                    let key = if selected.contains_key(name) {
-                        format!("\0{relative}")
-                    } else {
-                        name.to_owned()
-                    };
-                    if !path.join("SKILL.md").is_file() {
-                        bail!(
-                            "skill {name} is incomplete: {} has no SKILL.md",
-                            path.display()
-                        );
-                    }
-                    selected.insert(
-                        key,
-                        Source {
-                            name: name.into(),
-                            path,
-                            origin: "configured".into(),
-                        },
-                    );
+                    add_skill(&mut selected, name, path, "configured")?;
                 }
                 continue;
             }
@@ -567,7 +600,8 @@ pub fn resolve(harness: &str, cwd: &Path, selection: &Selection) -> Result<Plan>
             {
                 add_skill(&mut selected, &name, p, "native")?;
             } else if crate::admin::contains(&name) {
-                selected.insert(name.clone(), crate::admin::source(&name)?);
+                let source = crate::admin::source(&name)?;
+                selected.insert((name, source.path.clone()), source);
             } else {
                 bail!(
                     "skill {name} not found in {} or native skill directories",
@@ -583,20 +617,28 @@ pub fn resolve(harness: &str, cwd: &Path, selection: &Selection) -> Result<Plan>
                 if let Some(relative) = index.named(name).next() {
                     crate::admin::collision(name, &skills_dir.join(relative))?;
                 }
-                selected.insert(name.to_owned(), crate::admin::source(name)?);
+                let source = crate::admin::source(name)?;
+                selected.insert((name.to_owned(), source.path.clone()), source);
             }
             for root in &native_roots {
                 crate::admin::check_root(root)?;
             }
         }
     } else if skill_selectors.is_none() {
+        let mut directories = BTreeSet::new();
         for root in native_roots {
             for (name, path) in list_skills(&root)? {
-                selected.entry(name.clone()).or_insert(Source {
-                    name,
-                    path,
-                    origin: "native".into(),
-                });
+                if !directories.insert(name.clone()) {
+                    continue;
+                }
+                selected.insert(
+                    (name.clone(), path.clone()),
+                    Source {
+                        name,
+                        path,
+                        origin: "native".into(),
+                    },
+                );
             }
         }
     }
@@ -640,37 +682,38 @@ pub fn resolve(harness: &str, cwd: &Path, selection: &Selection) -> Result<Plan>
                     for key in keys {
                         shadowed_skills.push(selected.remove(&key).unwrap());
                     }
-                    selected.insert(name, source);
+                    selected.insert((name, source.path.clone()), source);
                 }
             }
         }
     }
-    let mut identities = BTreeMap::<String, &Source>::new();
-    let mut directories = BTreeMap::<String, &Source>::new();
-    for skill in selected.values() {
-        if let Some(previous) = directories.insert(skill.name.clone(), skill)
-            && previous.path != skill.path
+    if manage_skills {
+        let mut repository = BTreeMap::new();
+        let mut personal = BTreeMap::new();
+        let mut directories = BTreeMap::new();
+        let mut shadowed = Vec::new();
+        for skill in selected
+            .values()
+            .filter(|skill| skill.origin == "repository")
         {
-            bail!(
-                "conflicting skills named {}: {} and {}",
-                skill.name,
-                previous.path.display(),
-                skill.path.display()
-            );
+            let identity = skill_identity(skill)?;
+            check_skill_conflict(&mut repository, identity, skill)?;
+            check_skill_conflict(&mut directories, skill.name.clone(), skill)?;
         }
-        let identity = if skill.origin == "built-in" {
-            skill.name.clone()
-        } else {
-            crate::admin::native_name(&skill.path)?.unwrap_or_else(|| skill.name.clone())
-        };
-        if let Some(previous) = identities.insert(identity.clone(), skill)
-            && previous.path != skill.path
+        for (key, skill) in selected
+            .iter()
+            .filter(|(_, skill)| skill.origin != "repository")
         {
-            bail!(
-                "conflicting skills named {identity}: {} and {}",
-                previous.path.display(),
-                skill.path.display()
-            );
+            let identity = skill_identity(skill)?;
+            if repository.contains_key(&identity) {
+                shadowed.push(key.clone());
+                continue;
+            }
+            check_skill_conflict(&mut personal, identity, skill)?;
+            check_skill_conflict(&mut directories, skill.name.clone(), skill)?;
+        }
+        for key in shadowed {
+            shadowed_skills.push(selected.remove(&key).unwrap());
         }
     }
     let mut hooks = Vec::new();
