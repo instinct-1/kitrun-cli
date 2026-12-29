@@ -168,7 +168,7 @@ puts "overlapping provider requests: #{wait_for.call('CONC_B')}"
 completed(a,root,'CONC_A')
 File.write("#{root}/a-exited",'')
 completed(b,root,'CONC_B')
-id2=records.call.find{|x| !ids_before_b.include?(x['id']) && x.dig('selection','skills')==['skill:beta']} 
+id2=records.call.find{|x| !ids_before_b.include?(x['id']) && x.dig('selection','skills')==['skill:beta']}
 puts records.call.to_json.gsub(root,'<fixture>')
 if id2
   id2=id2['nativeId'] || id2['id']
