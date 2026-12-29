@@ -3,12 +3,14 @@
   "private": true,
   "devDependencies": {
     "@docmd/core": "0.11.2",
+    "@docmd/plugin-llms": "0.11.2",
     "@docmd/template-summer": "0.11.2",
-    "@fission-ai/openspec": "2.4.2"
+    "@fission-ai/openspec": "2.4.2",
+    "node-html-parser": "^9.0.25"
   },
   "scripts": {
     "docs:check": "docmd validate",
-    "docs:build": "docmd build --strict && bun scripts/docs-index.ts",
+    "docs:build": "docmd build --strict",
     "docs:dev": "docmd dev"
   },
   "description": "Launch and resume local coding agents with the skills, hooks, instructions, and model you choose for each session.",

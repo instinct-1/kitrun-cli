@@ -1,0 +1,19 @@
+.summer-topbar__left .summer-logo::after {
+  content: "kitrun";
+}
+
+.summer-main > .summer-pageheader {
+  margin-inline: 0;
+  padding-inline: 0;
+}
+
+.summer-main .summer-pageheader__inner,
+.summer-main > .summer-content {
+  max-width: none;
+}
+
+@media (max-width: 900px) {
+  .summer-main .summer-pagenav.no-prev .summer-pagenav__link--next {
+    grid-column: 1;
+  }
+}

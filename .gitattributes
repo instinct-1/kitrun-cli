@@ -3,4 +3,4 @@
 
 # OpenSpec keeps verification scripts alongside its specifications and evidence.
 openspec/** linguist-documentation
-scripts/docs-index.ts linguist-documentation
+scripts/docs-index.mjs linguist-documentation

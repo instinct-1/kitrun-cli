@@ -1,7 +1,4 @@
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="public/brand/logo-on-dark.svg">
-  <img src="public/brand/logo-on-light.svg" width="96" height="96" alt="Kitrun logo">
-</picture>
+<img src="public/brand/logo-readme.svg" width="72" height="72" alt="Kitrun logo">
 
 # Kitrun
 
