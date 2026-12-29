@@ -132,6 +132,11 @@ fn resolution_and_real_launch_agree() {
     .unwrap();
     let v: Value = serde_json::from_str(&f.ok(&["codex", "--dry-run"])).unwrap();
     assert_eq!(v["modelId"], "exact-model");
+    let overridden = f.ok(&["codex", "--dry-run", "--", "--model", "native model"]);
+    let overridden_plan: Value = serde_json::from_str(&overridden).unwrap();
+    assert_eq!(overridden_plan["modelId"], "exact-model");
+    assert_eq!(overridden_plan["nativeArgumentsPresent"], true);
+    assert!(!overridden.contains("native model"));
     assert_eq!(v["skills"][0]["origin"], "repository");
     assert!(
         v["skills"][1]["path"]
@@ -437,6 +442,33 @@ fn resume_resolves_current_profile_and_preserves_other_saved_selections() {
             .any(|s| s["name"] == "saved")
     );
     assert!(!f.run(&["codex", "--reset", "skills"]).status.success());
+    f.ok(&[
+        "codex",
+        "--resume",
+        id,
+        "--reset",
+        "hooks,skills,repo-skills",
+    ]);
+    f.skill(".config/kitrun/skills", "new-default");
+    f.settings(json!({"skillsDir":"skills","profilesDir":"profiles","harnesses":{"codex":{"skills":["new-default"]}}}));
+    let later: Value =
+        serde_json::from_str(&f.ok(&["codex", "--resume", id, "--dry-run"])).unwrap();
+    assert_eq!(later["sources"]["skills"], "settings");
+    assert_eq!(later["sources"]["hooks"], "native");
+    assert!(
+        later["skills"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["name"] == "new-default")
+    );
+    assert!(
+        later["skills"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["name"] == "project-skill")
+    );
 }
 
 #[test]

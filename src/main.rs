@@ -340,7 +340,16 @@ fn run() -> Result<i32> {
     credentials(&plan, &mut command)?;
     let mut resume_monitor = record
         .clone()
-        .map(|record| history::ResumeMonitor::begin(record, plan.selection))
+        .map(|record| {
+            // A cleared selector stays inherited on later resumes. The resolved
+            // plan also contains today's defaults, which would freeze them.
+            let saved = if record.managed || !resets.is_empty() {
+                selection
+            } else {
+                plan.selection
+            };
+            history::ResumeMonitor::begin(record, saved)
+        })
         .transpose()?;
     run_files.attach(&mut command, unmanaged_grok_leader)?;
     let mut child = match command.spawn() {
