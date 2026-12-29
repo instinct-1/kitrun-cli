@@ -405,9 +405,10 @@ pub fn resolve(harness: &str, cwd: &Path, selection: &Selection) -> Result<Plan>
     let manage_skills = chosen_skills.is_some() || selection.ignore_repo_skills;
     let chosen_hooks = selection.hooks.clone().or_else(|| hc.hooks.clone());
     let manage_hooks = chosen_hooks.is_some();
-    let mut selected = BTreeMap::new();
+    let mut selected = BTreeMap::<String, Source>::new();
     let native_roots = native_skill_roots(harness)?;
     if let Some(ref choices) = chosen_skills {
+        let index = crate::skill_index::SkillIndex::discover(&skills_dir)?;
         let mut expanded = Vec::new();
         for selector in names(choices) {
             let (kind, name) = if let Some(n) = selector.strip_prefix("skill:") {
@@ -417,10 +418,14 @@ pub fn resolve(harness: &str, cwd: &Path, selection: &Selection) -> Result<Plan>
             } else {
                 ("", selector.as_str())
             };
+            if kind == "skill" {
+                expanded.push(selector);
+                continue;
+            }
             valid_name(name)?;
             let profile = profiles_dir.join("skills").join(format!("{name}.jsonc"));
             let built_profile = name == "kitrun-admin";
-            let personal = skills_dir.join(name).is_dir()
+            let personal = index.named(name).next().is_some()
                 || native_roots.iter().any(|r| r.join(name).is_dir())
                 || name.starts_with("kitrun-install-");
             if kind.is_empty() && personal && (profile.is_file() || built_profile) {
@@ -443,21 +448,34 @@ pub fn resolve(harness: &str, cwd: &Path, selection: &Selection) -> Result<Plan>
                 expanded.push(name.into());
             }
         }
-        for name in names(&expanded) {
-            valid_name(&name)?;
-            if selected.contains_key(&name) {
+        for selector in names(&expanded) {
+            let matches = index.resolve(&selector)?;
+            if !matches.is_empty() {
+                for relative in matches {
+                    let root = skills_dir.join(relative);
+                    let name = relative.rsplit('/').next().unwrap();
+                    let variant = root.join(harness);
+                    let path = if variant.exists() { variant } else { root };
+                    if let Some(previous) = selected.get(name) {
+                        if previous.path != path {
+                            bail!(
+                                "conflicting skills named {name}: {} and {}",
+                                previous.path.display(),
+                                path.display()
+                            );
+                        }
+                        continue;
+                    }
+                    add_skill(&mut selected, name, path, "configured")?;
+                }
                 continue;
             }
-            let root = skills_dir.join(&name);
-            let variant = root.join(harness);
-            if root.is_dir() {
-                add_skill(
-                    &mut selected,
-                    &name,
-                    if variant.exists() { variant } else { root },
-                    "configured",
-                )?;
-            } else if let Some(p) = native_roots
+            let name = selector
+                .strip_prefix("skill:")
+                .unwrap_or(&selector)
+                .to_owned();
+            valid_name(&name)?;
+            if let Some(p) = native_roots
                 .iter()
                 .map(|r| r.join(&name))
                 .find(|p| p.is_dir())

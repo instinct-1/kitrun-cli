@@ -18,11 +18,11 @@ terms:
     definition: A complete skill directory named for a harness under the skill's root directory. Kitrun selects it when present.
 
   - term: skills root
-    definition: The configured directory that holds personal skills. Each immediate subdirectory is named for one skill.
+    definition: The configured directory that holds personal skills. Category folders can contain skills or other category folders.
     see: [skill directory, harness variant]
 
   - term: skill profile
-    definition: A named list of skill names to load together, stored under skills/ in the profile directory.
+    definition: A named list of skill selectors to load together, stored under skills/ in the profile directory.
     see: [skill, profile directory]
 
   - term: hook profile

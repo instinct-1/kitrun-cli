@@ -10,6 +10,7 @@ Users launch coding harnesses with native settings or custom shell aliases. A us
 - Inherit native settings at onboarding. Let users adopt one category at a time.
 - Resume conversations in all five harnesses by worktree or native ID. Adopt an existing conversation into the selected harness's Kitrun history.
 - Keep machine settings separate from reusable profiles. Select skills, hooks, instructions, connection targets, and models per launch.
+- Discover categorized skills and select them by short name, relative path, or glob.
 - Provide guided installers as on-demand skills. Start live verification with Codex on macOS.
 
 ## Capabilities

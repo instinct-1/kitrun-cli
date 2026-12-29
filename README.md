@@ -28,6 +28,16 @@ kitrun opencode -- run "Summarize this project"
 
 Use `-s` for skills, `-H` for hooks, and `-i` for instructions. All three accept comma-separated names and repeated flags. Use `skill:name` or `profile:name` when a skill and a profile share a name. Repository skills take precedence by default. Arguments after `--` go to the native harness. Each harness handles its own interactive approvals.
 
+Kitrun discovers skills recursively under `skillsDir`. You can move a skill into a category and still select it by its unique name. Use a relative path if several skills have the same name. Quote globs in your shell so Kitrun receives the pattern unchanged.
+
+```sh
+kitrun codex -s 'skill:aws/*'               # direct skills in aws/
+kitrun codex -s 'skill:ui-ux/favorites/*'   # direct skills in ui-ux/favorites/
+kitrun codex -s 'skill:aws/db/rds*'         # names starting with rds in aws/db/
+```
+
+Profiles accept the same selectors, for example `["skill:aws/db/rds*", "impeccable"]`. Overlapping selections load a skill once. A pattern with no matches stops the launch. A launch also stops if different selected paths supply the same native skill name.
+
 A bare launch inherits native settings. A configured default or a launch selection replaces that category of personal skills or hooks. An empty default list clears the category. Standing instructions apply alongside additional instructions.
 
 ## Configure profiles

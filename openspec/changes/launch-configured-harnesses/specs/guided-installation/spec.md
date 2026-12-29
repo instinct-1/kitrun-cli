@@ -22,7 +22,7 @@ Kitrun SHALL supply the `kitrun-admin` skill profile. It contains `kitrun-instal
 
 ### Requirement: Skill installation
 
-The skill installer SHALL accept a GitHub repository, local directory, or description of a new skill. It SHALL install the selected skill under `skillsDir/<name>/` and preserve harness variants. Profile membership requires a separate user selection.
+The skill installer SHALL accept a GitHub repository, local directory, or description of a new skill. It SHALL install the selected skill at the root or in a user-selected category under `skillsDir` and preserve harness variants. Profile membership requires a separate user selection.
 
 #### Scenario: Choose from GitHub
 

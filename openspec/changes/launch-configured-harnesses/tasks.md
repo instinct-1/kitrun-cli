@@ -34,3 +34,7 @@
 - [ ] 4.5 Exercise onboarding, admin skills, two concurrent launches, and interrupted resume for each harness on macOS and Linux. Record separate evidence per harness and platform.
 - [ ] 4.6 Verify native account sign-in inheritance on a configured test account. Record the direct and Kitrun observations.
 - [ ] 4.7 Have an independent verifier run the applicable scenario checks on the candidate build and collect current evidence before archive.
+
+## 5. Categorized skills
+
+- [x] 5.1 Discover categorized skills, resolve skill path patterns and verify profile expansion, variants, and collisions.

@@ -449,3 +449,21 @@ An independent verifier records the tested build, harness version, platform, obs
 - **Pass:** The picker finds the original thread. The fresh turn includes the completed marker and reply, uses the current selected skills, and receives a response.
 - **Evidence:** evidence/resume-after-forced-interruption/
 - **Scope:** harness-launch
+
+## session-content: Categorized skill discovery
+
+### Scenario: Select skills by category and prefix
+
+- **Surface:** cli
+- **Drive:** Preview all three category patterns. Select a nested skill by short name. Launch with a profile that contains overlapping patterns.
+- **Pass:** Each pattern selects skills at its specified depth. Overlapping results appear once. Resources and variants do not appear as separate skills.
+- **Evidence:** evidence/categorized-skills/
+- **Scope:** session-content
+
+### Scenario: Resolve conflicting or empty selections
+
+- **Surface:** cli
+- **Drive:** Select a duplicate short name, two conflicting paths, and an unmatched pattern.
+- **Pass:** Each launch stops. The diagnostic identifies the conflicting paths or the unmatched pattern.
+- **Evidence:** evidence/categorized-skills/
+- **Scope:** session-content

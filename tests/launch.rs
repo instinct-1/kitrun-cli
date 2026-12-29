@@ -383,3 +383,103 @@ fn resume_resolves_current_profile_and_preserves_other_saved_selections() {
     assert_eq!(v["hooks"][0]["name"], "beta");
     assert_eq!(v["skills"][0]["name"], "saved");
 }
+
+#[test]
+fn discover_categories_and_expand_skill_globs() {
+    let f = Fixture::new();
+    f.ok(&["init"]);
+    let skills = ".config/kitrun/skills";
+    for (category, name) in [
+        ("aws", "iam"),
+        ("aws", "lambda"),
+        ("aws/db", "rds-postgres"),
+        ("aws/db", "rds-oracle"),
+        ("aws/db", "dynamo"),
+        ("aws/db/rds-postgres", "codex"),
+        ("aws/iam/resources", "example"),
+        ("ui-ux/favorites", "impeccable"),
+        ("", "flat"),
+    ] {
+        f.skill(&format!("{skills}/{category}"), name);
+    }
+    std::os::unix::fs::symlink(f.dir.join(skills), f.dir.join(skills).join("aws/loop")).unwrap();
+    let preview = |selector: &str| -> Value {
+        serde_json::from_str(&f.ok(&["codex", "-s", selector, "--dry-run"])).unwrap()
+    };
+    for (selector, expected) in [
+        ("skill:aws/*", vec!["iam", "lambda"]),
+        ("skill:ui-ux/favorites/*", vec!["impeccable"]),
+        ("skill:aws/db/rds*", vec!["rds-oracle", "rds-postgres"]),
+        ("impeccable", vec!["impeccable"]),
+        ("flat", vec!["flat"]),
+    ] {
+        let plan = preview(selector);
+        let found: Vec<_> = plan["skills"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(found, expected, "{selector}");
+    }
+    assert!(
+        preview("rds-postgres")["skills"][0]["path"]
+            .as_str()
+            .unwrap()
+            .ends_with("/rds-postgres/codex")
+    );
+    f.skill("repo/.agents/skills", "iam");
+    fs::write(
+        f.dir.join(".config/kitrun/profiles/skills/work.jsonc"),
+        r#"["skill:aws/*","iam","skill:aws/db/rds*"]"#,
+    )
+    .unwrap();
+    let selected = preview("profile:work");
+    assert_eq!(selected["skills"].as_array().unwrap().len(), 4);
+    assert_eq!(selected["skills"][0]["origin"], "repository");
+    f.script(
+        "codex",
+        "#!/bin/sh\nprintf '%s' \"$CODEX_HOME\" > \"$HOME/last-run\"\n",
+    );
+    f.ok(&["codex", "-s", "profile:work", "--ignore", "repo-skills"]);
+    let run = PathBuf::from(fs::read_to_string(f.dir.join("last-run")).unwrap());
+    assert!(run.join("skills/rds-postgres/SKILL.md").is_file());
+    assert!(!run.join("skills/example").exists());
+}
+
+#[test]
+fn ambiguous_and_unmatched_category_selectors_fail_before_launch() {
+    let f = Fixture::new();
+    f.ok(&["init"]);
+    for category in ["aws", "ui-ux"] {
+        f.skill(&format!(".config/kitrun/skills/{category}"), "review");
+    }
+    for selector in [
+        "review",
+        "skill:*/review",
+        "skill:aws/no-match*",
+        "skill:../*",
+        "skill:/aws/*",
+    ] {
+        let out = f.run(&["codex", "-s", selector]);
+        assert!(!out.status.success(), "{selector}");
+        let msg = String::from_utf8_lossy(&out.stderr);
+        if matches!(selector, "review" | "skill:*/review") {
+            assert!(
+                msg.contains("aws/review") && msg.contains("ui-ux/review"),
+                "{msg}"
+            );
+        } else {
+            assert!(msg.contains(selector), "{msg}");
+        }
+    }
+    assert!(!f.dir.join("last-run").exists());
+    let plan: Value =
+        serde_json::from_str(&f.ok(&["codex", "-s", "skill:aws/review", "--dry-run"])).unwrap();
+    assert!(
+        plan["skills"][0]["path"]
+            .as_str()
+            .unwrap()
+            .ends_with("/aws/review")
+    );
+}

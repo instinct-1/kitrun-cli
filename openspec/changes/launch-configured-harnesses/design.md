@@ -128,3 +128,7 @@ The following interfaces were inspected on macOS using the installed executables
 - Finalize JSONC field layouts, native skill name collisions across personal directories, and any profile-directory environment override.
 - Define safe cleanup of temporary launch files while retaining native history dependencies.
 - Decide how the guided installers handle existing destinations and interrupted installation.
+
+## Categorized skills
+
+Build the personal skill index in memory from the configured skills root. Stop traversal at a shared manifest or a directory with a native variant manifest. Match qualified patterns against relative skill paths before choosing a harness variant. Retain logical selectors for resume so each launch reads the current directory tree.

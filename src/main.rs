@@ -4,6 +4,7 @@ mod codex;
 mod config;
 mod history;
 mod model;
+mod skill_index;
 
 use anyhow::{Context, Result, bail};
 use clap::{Arg, ArgAction, Command as Cli, builder::OsStringValueParser};
@@ -69,7 +70,11 @@ fn cli() -> Cli {
                     .value_name("HARNESS_ARGS"),
             );
         for (id, short, description) in [
-            ("skills", 's', "Select individual skills or profiles"),
+            (
+                "skills",
+                's',
+                "Select skills, profiles, or quoted skill path globs",
+            ),
             ("hooks", 'H', "Select native hook profiles"),
             ("instructions", 'i', "Add instruction profiles"),
         ] {

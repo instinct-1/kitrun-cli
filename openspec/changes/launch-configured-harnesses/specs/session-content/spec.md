@@ -36,7 +36,7 @@ Kitrun SHALL include repository skills automatically. Repository skills take pre
 
 ### Requirement: Complete harness variants
 
-For skills under the configured skills root, Kitrun SHALL select `<skillsDir>/<skill>/<harness>/` when present. Otherwise it SHALL use `<skillsDir>/<skill>/`. The selected directory SHALL contain `SKILL.md` and supply its own resources.
+For skills under the configured skills root, Kitrun SHALL select `<skillsDir>/<relative-skill-path>/<harness>/` when present. Otherwise it SHALL use `<skillsDir>/<relative-skill-path>/`. The selected directory SHALL contain `SKILL.md` and supply its own resources.
 
 #### Scenario: Shared and specialized copies
 
@@ -99,3 +99,19 @@ Kitrun SHALL accept a native personal skill by name without requiring a copy in 
 
 - **WHEN** a Kimi session selects personal skills and the repository supplies other skills
 - **THEN** Kimi receives the effective combination, including repository precedence and the --ignore repo-skills choice.
+
+### Requirement: Categorized skill discovery
+
+Kitrun SHALL discover personal skills recursively under the configured skills root. Discovery SHALL stop at each skill directory, including a skill supplied only as harness variants. A unique directory name SHALL select a skill at any depth. Qualified skill paths and glob patterns SHALL match skill directories relative to the skills root. Each `*` within a path segment SHALL match zero or more characters in that segment. Skill profiles SHALL accept these selectors.
+
+#### Scenario: Select skills by category and prefix
+
+- **WHEN** the user selects `skill:aws/*`, `skill:ui-ux/favorites/*`, or `skill:aws/db/rds*`
+- **THEN** Kitrun loads matching skills at the specified depth. It applies the harness variant and repository precedence to each selected skill.
+
+#### Scenario: Resolve conflicting or empty selections
+
+- **WHEN** a short name identifies multiple personal skills, or two selected paths supply the same skill name
+- **THEN** Kitrun stops before launch and lists the conflicting paths.
+- **WHEN** a glob has no matching skill
+- **THEN** Kitrun stops before launch and reports the pattern.
