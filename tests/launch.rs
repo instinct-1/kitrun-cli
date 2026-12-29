@@ -2018,6 +2018,75 @@ fn installer_new_nested_skill_can_make_bare_profile_name_ambiguous() {
 }
 
 #[test]
+fn ambiguous_idle_codex_association_allows_exact_adoption() {
+    let f = Fixture::new();
+    f.ok(&["init"]);
+    let cwd = f.dir.join("repo").canonicalize().unwrap();
+    assert!(
+        Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&cwd)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let native = f.dir.join(".codex");
+    fs::create_dir(&native).unwrap();
+    let db = native.join("state_5.sqlite");
+    let run = f
+        .dir
+        .join(".local/state/kitrun/runs")
+        .join(uuid::Uuid::new_v4().to_string());
+    let sessions = run.join("sessions");
+    fs::create_dir_all(&sessions).unwrap();
+    let first = "00000000-0000-4000-9000-000000000095";
+    let second = "00000000-0000-4000-9000-000000000096";
+    let mut sql =
+        String::from("create table threads(id, cwd, title, updated_at, archived, rollout_path);");
+    for id in [first, second] {
+        let rollout = sessions.join(format!("rollout-fixture-{id}.jsonl"));
+        fs::write(
+            &rollout,
+            format!("{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"{id}\"}}}}\n"),
+        )
+        .unwrap();
+        sql.push_str(&format!(
+            "insert into threads values('{id}', '{}', 'fixture', 1, 0, '{}');",
+            cwd.display(),
+            rollout.display()
+        ));
+    }
+    assert!(
+        Command::new("sqlite3")
+            .arg(&db)
+            .arg(sql)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let pending = run.join(".kitrun-history-v1");
+    fs::write(&pending, json!({"store": db, "launch": {"New": {"harness": "codex", "id": null, "cwd": cwd, "scope": cwd, "selection": {"skills": []}}}}).to_string()).unwrap();
+    let preview = f.run(&["codex", "--resume", first, "--dry-run"]);
+    assert!(
+        preview.status.success(),
+        "{}",
+        String::from_utf8_lossy(&preview.stderr)
+    );
+    assert!(String::from_utf8_lossy(&preview.stderr).contains("Multiple Codex rollout IDs"));
+    assert!(pending.is_file());
+    f.codex_snapshot("");
+    let actual = f.run(&["codex", "--resume", first]);
+    assert!(
+        actual.status.success(),
+        "{}",
+        String::from_utf8_lossy(&actual.stderr)
+    );
+    assert!(String::from_utf8_lossy(&actual.stderr).contains("Multiple Codex rollout IDs"));
+    assert!(!pending.exists());
+    f.ok(&["codex", "--resume", second, "--dry-run"]);
+}
+
+#[test]
 fn resume_preview_uses_pending_association_without_persisting_history() {
     let f = Fixture::new();
     f.ok(&["init"]);

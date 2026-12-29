@@ -610,6 +610,20 @@ struct PendingFile<T> {
     launch: T,
 }
 
+#[derive(Debug)]
+struct AmbiguousCodex(Vec<String>);
+
+impl std::fmt::Display for AmbiguousCodex {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "Multiple Codex rollout IDs in isolated launch home; use an exact ID to adopt each conversation"
+        )
+    }
+}
+
+impl std::error::Error for AmbiguousCodex {}
+
 fn native_store(harness: &str) -> Result<PathBuf> {
     let path = match harness {
         "codex" => codex_db()?,
@@ -652,7 +666,7 @@ impl Pending {
                     ids.sort();
                     ids.dedup();
                     if ids.len() > 1 {
-                        bail!("Multiple Codex rollout IDs in isolated launch home");
+                        return Err(AmbiguousCodex(ids).into());
                     }
                     *id = ids.pop();
                 }
@@ -921,7 +935,15 @@ fn recover_run(run: &Path) -> Result<()> {
     let Some(mut pending) = Pending::read(run)? else {
         return Ok(());
     };
-    let id = pending.identify(run)?.map(str::to_owned);
+    let id = match pending.identify(run) {
+        Ok(id) => id.map(str::to_owned),
+        Err(error) if error.is::<AmbiguousCodex>() => {
+            eprintln!("Could not recover history in {}: {error:#}", run.display());
+            fs::remove_file(run.join(PENDING))?;
+            return Ok(());
+        }
+        Err(error) => return Err(error),
+    };
     let _lock = match id {
         Some(id) => match lock(pending.harness(), &id) {
             Ok(lock) => Some(lock),
@@ -944,14 +966,27 @@ fn guard_resume_inner(harness: &str, id: &str, recover_idle: bool) -> Result<()>
         let Some(mut pending) = Pending::read(&run)? else {
             continue;
         };
-        if pending.harness() != harness
-            || pending
-                .identify(&run)?
-                .is_some_and(|pending_id| pending_id != id)
+        if pending.harness() != harness {
+            continue;
+        }
+        let identification = pending.identify(&run);
+        if identification
+            .as_ref()
+            .is_ok_and(|found| found.is_some_and(|found| found != id))
         {
             continue;
         }
         if let Some(_lease) = crate::run_files::idle_lease(&run)? {
+            if let Err(error) = identification {
+                if error.is::<AmbiguousCodex>() {
+                    eprintln!("Could not recover history in {}: {error:#}", run.display());
+                    if recover_idle {
+                        fs::remove_file(run.join(PENDING))?;
+                    }
+                    continue;
+                }
+                return Err(error);
+            }
             if recover_idle
                 && let Some(mut pending) = Pending::read(&run)?
                 && pending.identify(&run)? == Some(id)
@@ -960,6 +995,15 @@ fn guard_resume_inner(harness: &str, id: &str, recover_idle: bool) -> Result<()>
                 fs::remove_file(run.join(PENDING))?;
             }
             continue;
+        }
+        if let Err(error) = identification {
+            if let Some(ambiguous) = error.downcast_ref::<AmbiguousCodex>() {
+                if !ambiguous.0.iter().any(|candidate| candidate == id) {
+                    continue;
+                }
+            } else {
+                return Err(error);
+            }
         }
         bail!(
             "Cannot lock {harness} conversation {id} for resume: a native launch is still active"
