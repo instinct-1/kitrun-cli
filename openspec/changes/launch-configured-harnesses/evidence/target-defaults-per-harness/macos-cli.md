@@ -1,3 +1,7 @@
-Kitrun 5d52e53, macOS arm64.
+# Target defaults per harness
 
-The configured_paths_are_independent_of_worktree_and_missing_variables_fail_early integration test passed in the locked suite. Two separate launch directories resolved the same environment-based skills path, relative profile directory and executable path containing a space. A real launch passed the literal helper argument. Codex and Claude resolved their separate model defaults. A missing variable failed the preview and launch with its name and field.
+**Pass on the recorded build.** Kitrun `6b59914`, macOS 27.3 arm64. Dry runs used the real Kitrun CLI with a recording Codex shell fixture on PATH. Neither helper nor fixture ran.
+
+Bare Codex resolved target first, model alias one and exact ID codex-first. Claude on first resolved alias two and exact ID claude-first. Codex on second resolved alias other and exact ID codex-second. All three previews resolved TEST_TOKEN to the same command, defined once by the shared helper. Both bindings under first resolved provider fixture-a. The second resolved fixture-b.
+
+[Reproduction and build identity](../macos-6b59914/README.md) · [Output](../macos-6b59914/recording-output.txt)

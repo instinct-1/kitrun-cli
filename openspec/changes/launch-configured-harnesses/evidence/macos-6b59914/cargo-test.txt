@@ -1,0 +1,31 @@
+running 10 tests
+test history::tests::keys_and_sql_are_safe ... ok
+test config::tests::selector_validation_and_splitting ... ok
+test config::tests::relative_paths_and_missing_variables ... ok
+test config::tests::jsonc_preserves_strings_and_removes_comments ... ok
+test history::tests::isolated_rollouts_find_only_valid_ids ... ok
+test history::tests::kimi_hooks_identify_only_their_own_run ... ok
+test adapters::tests::native_identity_and_private_opencode_server ... ok
+test adapters::tests::kimi_exposes_effective_skills_in_a_private_directory ... ok
+test history::tests::only_supported_harnesses_get_preassigned_ids ... ok
+test history::tests::picker_filters_linked_worktrees_and_stale_records ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.88s
+
+     Running tests/launch.rs (target/debug/deps/launch-78408bf5758f0b8a)
+
+running 10 tests
+test invalid_selector_and_unsupported_hook_stop_launch ... ok
+test explicit_setup_and_bundled_admin ... ok
+test ambiguous_and_unmatched_category_selectors_fail_before_launch ... ok
+test preview_identifies_native_model_and_missing_mappings_stop_before_helpers ... ok
+test repeatable_selections_preserve_registration_order_and_deduplicate_skills ... ok
+test recursive_globs_match_zero_or_more_categories_for_all_content ... ok
+test discover_categories_and_expand_skill_globs ... ok
+test resume_resolves_current_profile_and_preserves_other_saved_selections ... ok
+test resolution_and_real_launch_agree ... ok
+test configured_paths_are_independent_of_worktree_and_missing_variables_fail_early ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.44s
+
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.02s

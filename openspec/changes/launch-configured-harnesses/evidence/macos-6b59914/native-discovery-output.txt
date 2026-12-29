@@ -1,0 +1,2 @@
+limited-selection PASS native skills/list: tutor and openspec-propose selected, AWS absent; bare defaults restore AWS
+repository-collision-and-exclusion PASS repository description wins; exclusion restores personal description and removes OpenSpec; preview reports both paths

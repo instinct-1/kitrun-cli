@@ -1,0 +1,53 @@
+=== config-snapshot.exit ===
+0
+=== opencode-ordinary-service-status-compare.exit ===
+0
+=== grok-selected-hook-count ===
+selected
+selected
+selected
+=== grok-index-fix-status ===
+native index exists
+inspect exit=0
+turn exit=0
+turn stderr empty
+state/kitrun/history/67726f6b/30306161376330342d333935382d343431332d396630312d643734366537323636646133.json
+=== hook-pulse-a-codex ===
+{"session_id":"01a2bd7e-717f-7ed0-b20b-3f45e6946a83","turn_id":"01a2bd7e-718f-7dd3-baba-72529e8efeac","transcript_path":"/tmp/kitrun-linux-qa/state/kitrun/runs/b5ccd43a-fa2e-4c50-8430-a4aed60cc9e2/sessions/2026/12/29/rollout-2026-12-29T00-31-50-01a2bd7e-717f-7ed0-b20b-3f45e6946a83.jsonl","cwd":"/tmp/kitrun-linux-qa/fixture-repo","hook_event_name":"UserPromptSubmit","model":"gpt-5","permission_mode":"default","prompt":"LINUX_CONCURRENT_CODEX_A"}
+=== hook-pulse-b-codex ===
+{"session_id":"01a2bd7f-469b-7d90-9cdd-ec1caa22cf69","turn_id":"01a2bd80-bc1c-7910-8e30-9bdf1a7819b7","transcript_path":"/tmp/kitrun-linux-qa/home/.codex/sessions/2026/12/29/rollout-2026-12-29T00-32-44-01a2bd7f-469b-7d90-9cdd-ec1caa22cf69.jsonl","cwd":"/tmp/kitrun-linux-qa/fixture-repo","hook_event_name":"UserPromptSubmit","model":"gpt-5","permission_mode":"default","prompt":"LINUX_ADOPT_CODEX"}
+=== kill-codex.exit ===
+137
+=== hook-pulse-a-claude ===
+{"session_id":"dce864d9-efa1-4da4-9c64-9590f0d77e39","transcript_path":"/tmp/kitrun-linux-qa/home/.claude/projects/-tmp-kitrun-linux-qa-fixture-repo/dce864d9-efa1-4da4-9c64-9590f0d77e39.jsonl","cwd":"/tmp/kitrun-linux-qa/fixture-repo","prompt_id":"92f86966-dfd0-406c-a70d-5018b8a29550","permission_mode":"default","hook_event_name":"UserPromptSubmit","prompt":"LINUX_SNAPSHOT_CLAUDE"}
+=== hook-pulse-b-claude ===
+{"session_id":"1e6fa748-d0b2-4ea8-b472-8de34d536f2e","transcript_path":"/tmp/kitrun-linux-qa/home/.claude/projects/-tmp-kitrun-linux-qa-linked-worktree/1e6fa748-d0b2-4ea8-b472-8de34d536f2e.jsonl","cwd":"/tmp/kitrun-linux-qa/linked-worktree","prompt_id":"a6566596-7ce3-44b0-8b10-8dcbab6f75aa","permission_mode":"default","hook_event_name":"UserPromptSubmit","prompt":"LINUX_LINKED_CLAUDE"}
+=== kill-claude.exit ===
+137
+=== hook-pulse-a-kimi ===
+{"hook_event_name":"UserPromptSubmit","session_id":"session_9ba95309-bd44-4503-9e0c-4df00320937c","cwd":"/tmp/kitrun-linux-qa/fixture-repo","client_type":"kimi_code_cli","agent_id":"main","prompt":[{"type":"text","text":"LINUX_SNAPSHOT_KIMI"}],"is_steer":false}
+=== hook-pulse-b-kimi ===
+{"hook_event_name":"UserPromptSubmit","session_id":"session_a38388dc-33cb-4c68-9bef-0b8d20eae285","cwd":"/tmp/kitrun-linux-qa/unrelated","client_type":"kimi_code_cli","agent_id":"main","prompt":[{"type":"text","text":"LINUX_OUTSIDE_KIMI"}],"is_steer":false}
+=== kill-kimi.exit ===
+137
+=== hook-pulse-a-grok ===
+{"hookEventName":"user_prompt_submit","sessionId":"c72af3a2-8541-4756-8b17-726f0d7160f1","cwd":"/tmp/kitrun-linux-qa/fixture-repo","workspaceRoot":"/tmp/kitrun-linux-qa/fixture-repo","timestamp":"2026-12-28T16:33:50.933931703+00:00","promptId":"ad86eced-ae59-4660-9e63-7cbb7f78e0d4","permissionMode":"auto","prompt":"LINUX_GROK_TUI","hook_event_name":"UserPromptSubmit","session_id":"c72af3a2-8541-4756-8b17-726f0d7160f1","permission_mode":"auto"}
+=== hook-pulse-b-grok ===
+{"hookEventName":"user_prompt_submit","sessionId":"5da26a58-d7ee-401c-9713-6c40c0ebccb5","cwd":"/tmp/kitrun-linux-qa/fixture-repo","workspaceRoot":"/tmp/kitrun-linux-qa/fixture-repo","timestamp":"2026-12-28T16:34:18.305673983+00:00","transcriptPath":"/tmp/kitrun-linux-qa/state/kitrun/runs/73aa6068-ed44-4803-bc1b-7def693ee2ce/grok-home/sessions/%2Ftmp%2Fkitrun-linux-qa%2Ffixture-repo/5da26a58-d7ee-401c-9713-6c40c0ebccb5/updates.jsonl","promptId":"8f6f201e-d117-4921-8670-fe864f48da53","permissionMode":"default","prompt":"LINUX_ADOPT_GROK","hook_event_name":"UserPromptSubmit","session_id":"5da26a58-d7ee-401c-9713-6c40c0ebccb5","transcript_path":"/tmp/kitrun-linux-qa/state/kitrun/runs/73aa6068-ed44-4803-bc1b-7def693ee2ce/grok-home/sessions/%2Ftmp%2Fkitrun-linux-qa%2Ffixture-repo/5da26a58-d7ee-401c-9713-6c40c0ebccb5/updates.jsonl","permission_mode":"default"}
+=== kill-grok.exit ===
+137
+=== hook-pulse-a-opencode ===
+setup
+setup
+setup
+setup
+setup
+=== hook-pulse-b-opencode ===
+setup
+setup
+setup
+setup
+setup
+setup
+=== kill-opencode.exit ===
+137

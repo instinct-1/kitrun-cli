@@ -1,0 +1,7 @@
+Ubuntu 24.04.5 LTS, aarch64, kernel 7.3.7-orbstack
+rustc 1.99.1 (58cf8f9c3 2026-10-13)
+codex-cli 0.180.0
+2.1.351 (Claude Code)
+2.11.0
+opencode v2.6.7
+grok 1.0.112 (87734434fd21)

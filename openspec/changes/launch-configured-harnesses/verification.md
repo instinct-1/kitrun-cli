@@ -6,6 +6,18 @@ For each of Claude, Kimi, Grok, and OpenCode, repeat the following shared scenar
 
 An independent verifier records the tested build, harness version, platform, observed outcome, and pass or fail for each scenario. Save sanitized transcripts, file comparisons, or notification captures under the indicated evidence directory. These checks require a Kitrun candidate build. The native Codex experiments in design.md establish adapter feasibility only.
 
+## Acceptance results
+
+The [disposition](evidence/disposition.md) maps all 52 scenarios to observations and gaps. The [pairing matrix](evidence/pairings.md) records both platforms for repeated scenarios and the native launch and installer matrices. These records preserve the original pass criteria below. The [independent verification summary](evidence/independent-verification.md) describes earlier runs.
+
+### Reuse of evidence
+
+A receipt can carry forward when it identifies a tested build, platform and native version, demonstrates the same pass condition, and the files relevant to that condition have no behavioral changes between the tested build and release candidate. A recorder uses no native version. Review with `git diff <tested>..<candidate> -- src assets Cargo.toml Cargo.lock` and the relevant scenario spec. Treat changes to the adapter, shared resolver, launch/staging entry point, native history, dependencies or installed asset as affecting any scenario that uses the changed behavior. Rerun affected observations on the release candidate. The earlier receipt remains useful for comparison. Build ranges and unpinned observations require a pinned rerun for sign-off.
+
+For the review baseline, `6b59914` and `6eb2026` have identical production source, assets and Rust dependencies. Since `17ffb0a`, category discovery and profile expansion changed the resolver, Grok resume changed its current skill metadata, and Grok history gained a native index filter. These changes preclude generic reuse of older content selection and affected Grok resume receipts. Linux selector tests with unpinned intermediate builds establish historical coverage only. Post-review changes to bundled admin source selection, hook policy, target validation and lifecycle require scenario-specific reruns before archive.
+
+A native loopback run can prove the exact endpoint/model, marker, history or isolation conditions it exercises. First launch with ordinary vendor sign-in requires authorized test accounts, and vendor endpoint acceptance requires the actual service. Keep an unavailable service or account pending. Build and suite results alone cannot establish those conditions.
+
 ## configuration: Explicit onboarding
 
 ### Scenario: Unconfigured launch

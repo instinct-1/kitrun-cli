@@ -1,0 +1,11 @@
+unconfigured-launch PASS nonzero; diagnostic names kitrun init; recorder absent
+default-directories PASS both roots and profiles/{skills,hooks,instructions} exist
+dotfiles-checkout PASS custom init profiles root; JSONC comment; selected checkout skill
+target-defaults-per-harness PASS targets first/first/second; exact IDs codex-first/claude-first/codex-second; helper shared; zero invocations
+unsupported-target-for-harness PASS diagnostic names claude-only and codex; zero invocations
+default-launch recorder PASS matching model and credential in generated Codex configuration and child; native turn pending
+literal-arguments-and-helper-failure PASS literal argv preserved twice; CRLF stripped; child matched synthetic credential; failure named helper and variable with no second child
+native-flags-and-quoting PASS help describes target; argument boundary preserves order and two words
+ambiguous-selector PASS bare ui fails with both alternatives; qualified selectors resolve their own skill
+broken-override PASS actual launch rejects incomplete variant; diagnostic names path; zero child invocations
+unsupported-hook PASS explicit Claude-only profile rejected in preview and launch; zero child invocations

@@ -18,3 +18,10 @@ The per-scenario receipts identify which checks used synthetic credentials,
 local Git fixtures, or a recording executable. No disposable account signed
 in through a vendor's ordinary account flow was available. The change stays
 open pending the unchecked tasks in tasks.md.
+
+The [acceptance disposition](disposition.md) inventories the original runs and
+the additional 2026-12-29 macOS checks at `6b59914`. The
+[platform pairing matrix](pairings.md) records the remaining cells. The added
+checks used a recording executable for CLI boundary conditions and native
+Codex 0.180.0 app-server for skill discovery. They do not close the final
+candidate or authorized-account gates.

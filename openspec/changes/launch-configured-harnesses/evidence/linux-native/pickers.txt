@@ -1,0 +1,123 @@
+=== worktree-origin-codex ===
+Managed codex conversations
+1. LINUX_SNAPSHOT_CODEX | 1798475761 | codex | 01a2bd82-48b3-7502-8a52-9eac0af12f53
+2. LINUX_DIRECT_CODEX | 1798475664 | codex | 01a2bd7f-469b-7d90-9cdd-ec1caa22cf69
+3. LINUX_CONCURRENT_CODEX_B | 1798475510 | codex | 01a2bd7e-717f-77b2-aab4-c8bacd55f3e5
+4. LINUX_CONCURRENT_CODEX_A | 1798475510 | codex | 01a2bd7e-717f-7ed0-b20b-3f45e6946a83
+5. LINUX_CODEX_FIRST | 1798475454 | codex-next | 01a2bd7a-6512-72e1-9542-d203677d9803
+=== worktree-sibling-codex ===
+kitrun: No managed codex conversations for <fixture>/linked-worktree
+=== worktree-outside-codex ===
+kitrun: No managed codex conversations for <fixture>/unrelated
+=== empty-codex ===
+kitrun: No managed codex conversations for <fixture>/unrelated
+=== adoption/origin-codex ===
+Managed codex conversations
+1. LINUX_SNAPSHOT_CODEX | 1798475761 | codex | 01a2bd82-48b3-7502-8a52-9eac0af12f53
+2. LINUX_DIRECT_CODEX | 1798475664 | codex | 01a2bd7f-469b-7d90-9cdd-ec1caa22cf69
+3. LINUX_CONCURRENT_CODEX_B | 1798475510 | codex | 01a2bd7e-717f-77b2-aab4-c8bacd55f3e5
+4. LINUX_CONCURRENT_CODEX_A | 1798475510 | codex | 01a2bd7e-717f-7ed0-b20b-3f45e6946a83
+5. LINUX_CODEX_FIRST | 1798475454 | codex-next | 01a2bd7a-6512-72e1-9542-d203677d9803
+=== adoption/sibling-codex ===
+kitrun: No managed codex conversations for <fixture>/sibling
+=== worktree-origin-claude ===
+Managed claude conversations
+1. LINUX_SNAPSHOT_CLAUDE | 1798475759 | claude | dce864d9-efa1-4da4-9c64-9590f0d77e39
+2. LINUX_SNAPSHOT_CLAUDE | 1798475747 | claude | a875b8a3-5c57-4729-9d34-c0cedf2e1322
+3. LINUX_DIRECT_CLAUDE | 1798475658 | claude | 9cc8eac9-34d7-4530-973c-594002569bb0
+4. LINUX_CONCURRENT_CLAUDE_A | 1798475508 | claude | a4cebb83-db1e-40c4-b1fb-1b69cc4637cb
+5. LINUX_CONCURRENT_CLAUDE_B | 1798475508 | claude | a905f37c-2175-4a85-8837-1fc543d5a86b
+6. LINUX_CLAUDE_FIRST | 1798475447 | claude-next | 721e98c2-68cf-4424-8aef-2b77909bee23
+7. LINUX_CLAUDE_TUI_DONE | 1798475438 | claude | 7fa05a74-f5ab-499f-84dd-20ad9789b9c6
+=== worktree-sibling-claude ===
+Managed claude conversations
+1. LINUX_LINKED_CLAUDE | 1798475828 | claude | 1e6fa748-d0b2-4ea8-b472-8de34d536f2e
+=== worktree-outside-claude ===
+kitrun: No managed claude conversations for <fixture>/unrelated
+=== empty-claude ===
+kitrun: No managed claude conversations for <fixture>/unrelated
+=== adoption/origin-claude ===
+Managed claude conversations
+1. LINUX_SNAPSHOT_CLAUDE | 1798475759 | claude | dce864d9-efa1-4da4-9c64-9590f0d77e39
+2. LINUX_SNAPSHOT_CLAUDE | 1798475747 | claude | a875b8a3-5c57-4729-9d34-c0cedf2e1322
+3. LINUX_DIRECT_CLAUDE | 1798475658 | claude | 9cc8eac9-34d7-4530-973c-594002569bb0
+4. LINUX_CONCURRENT_CLAUDE_A | 1798475508 | claude | a4cebb83-db1e-40c4-b1fb-1b69cc4637cb
+5. LINUX_CONCURRENT_CLAUDE_B | 1798475508 | claude | a905f37c-2175-4a85-8837-1fc543d5a86b
+6. LINUX_CLAUDE_FIRST | 1798475447 | claude-next | 721e98c2-68cf-4424-8aef-2b77909bee23
+7. LINUX_CLAUDE_TUI_DONE | 1798475438 | claude | 7fa05a74-f5ab-499f-84dd-20ad9789b9c6
+=== adoption/sibling-claude ===
+kitrun: No managed claude conversations for <fixture>/sibling
+=== worktree-origin-kimi ===
+Managed kimi conversations
+1. LINUX_SNAPSHOT_KIMI | 1798475759 | kimi | session_9ba95309-bd44-4503-9e0c-4df00320937c
+2. LINUX_DIRECT_KIMI | 1798475659 | kimi | session_1a3f6ac0-35bc-4c0e-8811-4af06b0f743f
+3. LINUX_CONCURRENT_KIMI_B | 1798475508 | kimi | session_7fba2b41-4805-4885-8157-2e646faf3cc2
+4. LINUX_CONCURRENT_KIMI_A | 1798475508 | kimi | session_e0091e5e-9a55-44e4-85a8-cf5d77e99b9a
+5. LINUX_KIMI_FIRST | 1798475448 | kimi-next | session_72710cd2-8396-492e-affd-c3a9ac28082d
+6. LINUX_KIMI_INTERACTIVE | 1798475362 | kimi | session_784b8cc4-3195-40cf-a97a-5188fe79989a
+=== worktree-sibling-kimi ===
+kitrun: No managed kimi conversations for <fixture>/linked-worktree
+=== worktree-outside-kimi ===
+Managed kimi conversations
+1. LINUX_OUTSIDE_KIMI | 1798475829 | kimi | session_a38388dc-33cb-4c68-9bef-0b8d20eae285
+=== empty-kimi ===
+kitrun: No managed kimi conversations for <fixture>/unrelated
+=== adoption/origin-kimi ===
+Managed kimi conversations
+1. LINUX_SNAPSHOT_KIMI | 1798475759 | kimi | session_9ba95309-bd44-4503-9e0c-4df00320937c
+2. LINUX_DIRECT_KIMI | 1798475659 | kimi | session_1a3f6ac0-35bc-4c0e-8811-4af06b0f743f
+3. LINUX_CONCURRENT_KIMI_B | 1798475508 | kimi | session_7fba2b41-4805-4885-8157-2e646faf3cc2
+4. LINUX_CONCURRENT_KIMI_A | 1798475508 | kimi | session_e0091e5e-9a55-44e4-85a8-cf5d77e99b9a
+5. LINUX_KIMI_FIRST | 1798475448 | kimi-next | session_72710cd2-8396-492e-affd-c3a9ac28082d
+6. LINUX_KIMI_INTERACTIVE | 1798475362 | kimi | session_784b8cc4-3195-40cf-a97a-5188fe79989a
+=== adoption/sibling-kimi ===
+kitrun: No managed kimi conversations for <fixture>/sibling
+=== worktree-origin-grok ===
+Managed grok conversations
+1. LINUX_GROK_INDEX_FIXED | 1798475814 | grok | 00aa7c04-3958-4413-9f01-d746e7266da3
+2. LINUX_SNAPSHOT_GROK | 1798475761 | grok | d33c1fa1-f96e-4bed-90e7-52654be4d500
+3. <title omitted> | 1798475716 | grok | eb913e7d-bf7b-4269-b7db-b9f0ea360709
+4. <title omitted> | 1798475658 | grok | 5da26a58-d7ee-401c-9713-6c40c0ebccb5
+5. <title omitted> | 1798475630 | grok | c72af3a2-8541-4756-8b17-726f0d7160f1
+6. <title omitted> | 1798475625 | grok-next | fdb2ffcd-49d1-4a4e-8c83-62bb3c7c808c
+7. LINUX_GROK_SECOND | 1798475613 | grok | 07295359-f7ee-4d02-9bf5-d5a618652fbf
+=== worktree-sibling-grok ===
+kitrun: No managed grok conversations for <fixture>/linked-worktree
+=== worktree-outside-grok ===
+kitrun: No managed grok conversations for <fixture>/unrelated
+=== empty-grok ===
+kitrun: No managed grok conversations for <fixture>/unrelated
+=== adoption/origin-grok ===
+Managed grok conversations
+1. LINUX_SNAPSHOT_GROK | 1798475761 | grok | d33c1fa1-f96e-4bed-90e7-52654be4d500
+2. <title omitted> | 1798475716 | grok | eb913e7d-bf7b-4269-b7db-b9f0ea360709
+3. <title omitted> | 1798475658 | grok | 5da26a58-d7ee-401c-9713-6c40c0ebccb5
+4. <title omitted> | 1798475630 | grok | c72af3a2-8541-4756-8b17-726f0d7160f1
+5. <title omitted> | 1798475625 | grok-next | fdb2ffcd-49d1-4a4e-8c83-62bb3c7c808c
+6. LINUX_GROK_SECOND | 1798475613 | grok | 07295359-f7ee-4d02-9bf5-d5a618652fbf
+=== adoption/sibling-grok ===
+kitrun: No managed grok conversations for <fixture>/sibling
+=== worktree-origin-opencode ===
+Managed opencode conversations
+1. <title omitted> | 1798475761 | opencode | ses_e6a11fc7b4724bdca57682957e5c02eb
+2. <title omitted> | 1798475684 | opencode | ses_d4280b8c2ffe7APJZsTUAYTIjF
+3. <title omitted> | 1798475508 | opencode | ses_25df7d6e801049069d6d0d227a449e57
+4. <title omitted> | 1798475508 | opencode | ses_777175aa4a9a4e12b1d10965308027da
+5. <title omitted> | 1798475448 | opencode-next | ses_0acdaa9c332c4f0fa98eb54627cc9f90
+6. <title omitted> | 1798475321 | opencode | ses_3cc0e9f6f902496e81d9626f6bfb8e59
+=== worktree-sibling-opencode ===
+kitrun: No managed opencode conversations for <fixture>/linked-worktree
+=== worktree-outside-opencode ===
+kitrun: No managed opencode conversations for <fixture>/unrelated
+=== empty-opencode ===
+kitrun: No managed opencode conversations for <fixture>/unrelated
+=== adoption/origin-opencode ===
+Managed opencode conversations
+1. <title omitted> | 1798475761 | opencode | ses_e6a11fc7b4724bdca57682957e5c02eb
+2. <title omitted> | 1798475684 | opencode | ses_d4280b8c2ffe7APJZsTUAYTIjF
+3. <title omitted> | 1798475508 | opencode | ses_25df7d6e801049069d6d0d227a449e57
+4. <title omitted> | 1798475508 | opencode | ses_777175aa4a9a4e12b1d10965308027da
+5. <title omitted> | 1798475448 | opencode-next | ses_0acdaa9c332c4f0fa98eb54627cc9f90
+6. <title omitted> | 1798475321 | opencode | ses_3cc0e9f6f902496e81d9626f6bfb8e59
+=== adoption/sibling-opencode ===
+kitrun: No managed opencode conversations for <fixture>/sibling
