@@ -8,7 +8,7 @@ Users add reusable skills, native hooks, and instructions through guided convers
 
 ### Requirement: On-demand installer skills
 
-Kitrun SHALL supply the `kitrun-admin` skill profile. It contains `kitrun-install-skill`, `kitrun-install-hook`, and `kitrun-install-instruction`. The installers SHALL ask for the user's choices and use the configured directories.
+Kitrun SHALL supply the `kitrun-admin` skill profile. It contains `kitrun-install-skill`, `kitrun-install-hook`, and `kitrun-install-instruction`. Kitrun SHALL reserve the bundled profile name and stage its three installers from embedded files. It SHALL stop on a competing definition and identify the conflicting source. The installers SHALL ask for the user's choices and use the configured directories.
 
 #### Scenario: Activate administration skills
 

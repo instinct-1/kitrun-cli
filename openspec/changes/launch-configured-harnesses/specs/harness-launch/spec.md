@@ -40,7 +40,7 @@ Kitrun SHALL obtain configured environment values by executing the selected cred
 
 ### Requirement: Launch preview
 
-Kitrun SHALL show the resolved configuration and its sources with `--dry-run`. The preview SHALL omit secret values and exit without running credential commands or starting the harness.
+Kitrun SHALL show the resolved configuration and its sources with `--dry-run`. The preview SHALL omit secret values and exit without running credential commands or starting the harness. Preview and launch SHALL run the same read-only adapter checks before creating private files. If native arguments follow `--`, preview SHALL report their presence and explain that the harness can override Kitrun selections. Kitrun SHALL omit native argument values from preview and managed records.
 
 #### Scenario: Side-effect-free preview
 
@@ -86,7 +86,7 @@ Kitrun SHALL remove disposable files from a private launch once it can determine
 
 ### Requirement: Shared targets and harness defaults
 
-A target SHALL support shared provider and credential settings. Each supported harness SHALL have its own model mappings, default model, and credential variable binding. A harness MAY select a default target.
+A target SHALL support shared provider and credential settings. Each supported harness SHALL have its own model mappings, default model, and credential variable binding. A harness MAY select a default target. Kitrun SHALL choose the first available model name in this order: explicit selection, saved selection, target default for this harness. The harness-wide model MAY supply a fallback on its configured default target.
 
 #### Scenario: Target defaults per harness
 
@@ -140,10 +140,15 @@ Kitrun SHALL restore saved target, model name, and content selections on resume 
 - **WHEN** a saved hook profile changes or disappears between launches
 - **THEN** Kitrun loads the edited definition. If resolution fails, it reports the missing profile before launch and allows an explicit replacement.
 
+#### Scenario: Reset a saved selection
+
+- **WHEN** the user supplies `--reset` during resume with one or more category names
+- **THEN** Kitrun clears the saved values for those categories before applying explicit flags. Later resumes use current defaults for the cleared categories. Other saved categories remain active. Resetting `repo-skills` restores repository discovery.
+
 #### Scenario: Switch targets on resume
 
 - **WHEN** the user overrides the target without specifying a model
-- **THEN** Kitrun keeps the saved model name if the new target supports it. Otherwise it stops and lists the available names.
+- **THEN** Kitrun keeps the saved model name if the new target supports it. Otherwise it stops and lists the available names. For an existing Codex thread with a recorded provider ID, Kitrun refuses a configured provider change before launch.
 
 #### Scenario: Claude refreshes instructions on resume
 
@@ -152,7 +157,7 @@ Kitrun SHALL restore saved target, model name, and content selections on resume 
 
 ### Requirement: Interrupted conversation history
 
-Kitrun SHALL associate a managed launch with its native thread ID as soon as the harness exposes it. After interruption, the last completed turn SHALL remain resumable without a clean exit.
+Kitrun SHALL associate a managed launch with its native thread ID as soon as the harness exposes it. After interruption, the last completed turn SHALL remain resumable without a clean exit. On adoption or resume, Kitrun SHALL save selections when it observes a new completed turn on that exact thread. A successful native exit also confirms an eligible thread. An interruption before either event SHALL preserve the previous record.
 
 #### Scenario: Resume after forced interruption
 

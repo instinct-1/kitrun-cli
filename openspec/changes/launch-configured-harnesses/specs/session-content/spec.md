@@ -52,6 +52,11 @@ For skills under the configured skills root, Kitrun SHALL select `<skillsDir>/<r
 
 Kitrun SHALL accept native hook profiles through `-H` or `--hooks`, including repeated flags and comma-separated names. Explicit selections replace default hook profiles. Kitrun SHALL load `profilesDir/hooks/<profile>/<harness>/` and preserve registrations in profile order. The harness controls execution order.
 
+#### Scenario: Claude hook disablement
+
+- **WHEN** Claude settings disable all hooks and the user selects an empty personal hook list
+- **THEN** the Kitrun overlay preserves disablement. A nonempty selection fails during preview and launch and identifies the conflicting settings file.
+
 #### Scenario: Multiple registrations
 
 - **WHEN** two selected profiles register hooks for the same native event

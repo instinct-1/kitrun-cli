@@ -30,3 +30,5 @@ cases. The launch preview reports the Kitrun selection.
 | `--hooks= -- --setting-sources user --settings '{"disableAllHooks":false}'`, personal `disableAllHooks: true` | Claude wrote the personal marker. |
 | `-H marker -- --settings '{"disableAllHooks":true}'`, enabled personal settings | Claude completed the turn and wrote neither marker. |
 | `-H marker -- --setting-sources user --settings '{"disableAllHooks":false}'`, project local `disableAllHooks: true` | Kitrun rejected both preview and launch before native invocation, naming project `settings.local.json`. |
+
+The candidate rerun on `96f4b78` preserved the boolean outcomes above. Both entry points also rejected the malformed string value before starting Claude. [Candidate results](board-fixes.md)

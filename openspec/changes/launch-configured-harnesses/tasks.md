@@ -39,3 +39,14 @@
 
 - [x] 5.1 Discover categorized skills, resolve skill path patterns and verify profile expansion, variants, and collisions.
 - [x] 5.2 Apply recursive category selection to hooks and instructions. Verify globstar matching across all three content types.
+
+## 6. Design board fixes
+
+- [x] 6.1 Bind the bundled installers to embedded sources. Verify native skill discovery and collision errors.
+- [x] 6.2 Preserve Claude hook disablement. Compare preview and launch with positive and negative native markers.
+- [x] 6.3 Validate adapter inputs before staging or credential retrieval. Report native argument presence without recording argument values.
+- [x] 6.4 Check unknown settings and model precedence. Add per-category reset on resume.
+- [x] 6.5 Record adoption and updated selections after a completed turn. Batch native lookups and improve picker input.
+- [x] 6.6 Remove released run files. Verify retained transcript paths, pre-spawn failure, and deferred cleanup.
+- [x] 6.7 Define and exercise installer review, replacement, and recovery. Update first-use commands.
+- [x] 6.8 Record a disposition for each scenario and separate results by platform. Keep unresolved acceptance checks open.

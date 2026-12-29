@@ -121,13 +121,27 @@ The following interfaces were inspected on macOS using the installed executables
 | Grok 1.0.112 | `inspect --json` reports discovered configuration. The local setup uses Grok TOML and Claude-compatible sources. Check discovery and actual hook execution. A custom leader socket is available for testing isolation. | `--session-id <uuid>` assigns a UUID to a new session. `--resume` accepts an ID or title. Use the native ID. Verify that resuming an older thread leaves the worktree intact. |
 | OpenCode 2.6.7 | The TUI offers `--standalone` for a private server. Verify concurrent targets while the ordinary background service is running. Use `debug config` and `debug paths` to locate native configuration and state in the fixture. Exercise the selected native event plugin in the live session. | `session list` lists top-level sessions in the current project. `--session <id>` also creates a session if the ID is absent. Confirm the existing native ID in its project before invoking resume. Verify that a failed lookup leaves both lists intact. |
 
-## Remaining technical questions
+## Selection precedence and resume
 
-- Verify the inspected interfaces against live fixture sessions. Establish how each adapter preserves native sign-in, suppresses unselected personal content, applies native hook definitions, and retains history across interruption.
-- Determine how to observe the native thread ID early during interactive launch and preserve that association across interruption.
-- Finalize JSONC field layouts, native skill name collisions across personal directories, and any profile-directory environment override.
-- Define safe cleanup of temporary launch files while retaining native history dependencies.
-- Decide how the guided installers handle existing destinations and interrupted installation.
+| Selection | Highest to lowest precedence |
+|---|---|
+| Target | Explicit target, saved target, harness default |
+| Model on a target | Explicit model, saved model, target's default for this harness, harness-wide model on its default target |
+| Personal skills and hooks | Explicit list, saved list, harness default, native discovery |
+| Optional instructions | Explicit list, saved optional list. Standing and harness instructions also apply. |
+| Repository skills | Include unless the current or saved selection excludes them. Reset `repo-skills` to restore inclusion. |
+
+Use `--reset skills,hooks,instructions,repo-skills,target,model` with the desired subset during resume. Apply resets before explicit flags. To use a new target's default model on a saved thread, pass `--target NAME --reset model`. Codex 0.180.0 requires the native provider ID to match its thread.
+
+Preview validates the Kitrun settings and adapter inputs used for launch. The checks run before credentials or staging. Arguments after `--` are native inputs and can change the result, including model choice and native settings sources. Preview reports their presence. Kitrun history stores the logical selections and native ID. The harness retains its own transcript.
+
+Kitrun reads completed-turn markers for the exact resumed thread. A new marker or a successful native exit commits adoption or updated selectors. The picker retrieves native titles and last activity in batches where the native store supports them.
+
+Each actual launch acquires a private directory and holds a lease while the harness uses it. Cleanup preserves indexed Codex transcripts at their original paths. A live process or an uncertain Grok leader defers cleanup. See the [per-harness retention and recovery rules](evidence/run-file-retention.md).
+
+The bundled admin profile resolves the embedded installer files. A conflicting installer identity stops the launch. Installers review the source revision and material changes before approval. Replacements retain a restorable backup, and a retry finishes pending activation after checking installed content. [Installer recovery checks](evidence/installer-recovery/codex-macos.md)
+
+The remaining acceptance work covers native account sign-in, the live two-platform matrix, and independent verification for archive. See the [scenario dispositions](evidence/disposition.md).
 
 ## Categorized skills
 

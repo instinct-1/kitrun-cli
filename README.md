@@ -12,21 +12,35 @@ mise exec -- cargo build --release --locked
 ./target/release/kitrun init
 ```
 
-Put the resulting binary on PATH to use the examples below. Init creates `~/.config/kitrun/settings.jsonc` and reports the installed harnesses. To keep profile definitions in dotfiles, run `kitrun init --profiles-dir "$DOTFILES/ai/kitrun-profiles"` at first setup. Edit the settings file to change either directory later.
+Put the resulting binary on PATH to use the commands below. Init creates `~/.config/kitrun/settings.jsonc` and prints commands for a detected harness. With Codex installed, these commands work with the default Kitrun configuration.
+
+```sh
+kitrun codex --dry-run
+kitrun codex
+kitrun codex -s profile:kitrun-admin
+```
+
+If you keep your content in dotfiles, set both paths in `settings.jsonc`. Export `DOTFILES` on each machine. Kitrun expands the expressions at launch.
+
+```jsonc
+{
+  "skillsDir": "$DOTFILES/ai/shared/skills",
+  "profilesDir": "$DOTFILES/ai/kitrun-profiles"
+}
+```
 
 ## Select session content
+
+These examples assume you created the named personal profiles, skills, and target.
 
 ```sh
 kitrun codex -s profile:ui-ux-designer -H orca,logi-m4-buzzer --dry-run
 kitrun claude -s profile:ui-ux-designer -i review
 kitrun codex -s skill:socratic-tutor --ignore repo-skills
 kitrun codex --target br-runtime-us --model sol
-kitrun codex --resume
-kitrun codex --resume <native-thread-id>
-kitrun opencode -- run "Summarize this project"
 ```
 
-Use `-s` for skills, `-H` for hooks, and `-i` for instructions. All three accept comma-separated names and repeated flags. Use `skill:name` or `profile:name` when a skill and a profile share a name. Repository skills take precedence by default. Arguments after `--` go to the native harness. Each harness handles its own interactive approvals.
+Use `-s` for skills, `-H` for hooks, and `-i` for instructions. All three accept comma-separated names and repeated flags. Use `skill:name` or `profile:name` when a skill and a profile share a name. Repository skills take precedence by default. Arguments after `--` go to the native harness. Preview validates Kitrun selections. It reports when native arguments can change the result and omits their values. Each harness handles its own interactive approvals.
 
 Kitrun discovers skills recursively under `skillsDir`. You can move a skill into a category and still select it by its unique name. Use a relative path if several skills have the same name. Quote globs in your shell so Kitrun receives the pattern unchanged.
 
@@ -70,3 +84,5 @@ Set `standingInstructions` to an array such as `["everyday"]` in settings.jsonc.
 To install content interactively, launch `kitrun codex -s profile:kitrun-admin` and invoke `kitrun-install-skill`, `kitrun-install-hook`, or `kitrun-install-instruction` through the harness skill interface. These skills ask about the source, destination, and activation preferences.
 
 The resume picker lists Kitrun sessions for the current harness and worktree. An explicit native ID can adopt a conversation into Kitrun. Keep Kitrun's state directory and the harness history files when moving a machine. Codex's native index can refer to conversation files in Kitrun's state directory.
+
+Use `kitrun codex --resume` for the picker or pass the native thread ID to resume directly. On resume, `--reset skills,repo-skills` restores current personal skill defaults and repository discovery while retaining other saved choices. Later resumes follow the current defaults for those categories. You can also reset hooks, instructions, target, or model. Explicit flags take precedence over resets.

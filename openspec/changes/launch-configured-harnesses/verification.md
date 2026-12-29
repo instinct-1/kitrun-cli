@@ -8,7 +8,7 @@ An independent verifier records the tested build, harness version, platform, obs
 
 ## Acceptance results
 
-The [disposition](evidence/disposition.md) maps all 57 scenarios to observations and gaps. The [pairing matrix](evidence/pairings.md) records both platforms for repeated scenarios and the native launch and installer matrices. These records preserve the original pass criteria below. The [independent verification summary](evidence/independent-verification.md) describes earlier runs.
+The [disposition](evidence/disposition.md) maps all 60 scenarios to observations and gaps. The [pairing matrix](evidence/pairings.md) records both platforms for repeated scenarios and the native launch and installer matrices. These records preserve the original pass criteria below. The [independent verification summary](evidence/independent-verification.md) describes earlier runs.
 
 ### Reuse of evidence
 
@@ -536,4 +536,34 @@ A native loopback run can prove the exact endpoint/model, marker, history or iso
 - **Drive:** Interrupt the launcher, relaunch while its child is active, then relaunch again after the child exits. Repeat with a Grok leader socket present.
 - **Pass:** The active child and Grok socket defer cleanup. A later launch removes the disposable files after release.
 - **Evidence:** evidence/run-file-retention.md
+- **Scope:** harness-launch
+
+## configuration: Separate content locations
+
+### Scenario: Unknown setting
+
+- **Surface:** CLI on a disposable configuration.
+- **Drive:** Misspell a top-level, harness, or target field. Run preview and launch.
+- **Pass:** Both commands identify the field and settings file and stop before invoking the harness.
+- **Evidence:** [Regression results](evidence/board-fixes.md)
+- **Scope:** configuration
+
+## session-content: Native hook selection
+
+### Scenario: Claude hook disablement
+
+- **Surface:** Claude on a disposable account with native marker hooks.
+- **Drive:** Enable a native marker and a selected marker separately. Set `disableAllHooks` to true. Try empty and nonempty selections in preview and launch.
+- **Pass:** Empty selection preserves disablement. A nonempty selection reports the conflicting source before startup.
+- **Evidence:** [Native marker checks](evidence/claude-hook-disable-macos.md) and [candidate rerun](evidence/board-fixes.md)
+- **Scope:** session-content
+
+## harness-launch: Resume selections
+
+### Scenario: Reset a saved selection
+
+- **Surface:** Managed Codex thread with fixture defaults.
+- **Drive:** Save a personal selection and exclude repository skills. Change defaults. Reset skills, hooks, and repository inclusion. Resume again after changing defaults.
+- **Pass:** Cleared categories follow current defaults across resumes. Repository skills return. Explicit flags take precedence.
+- **Evidence:** [Regression results](evidence/board-fixes.md)
 - **Scope:** harness-launch

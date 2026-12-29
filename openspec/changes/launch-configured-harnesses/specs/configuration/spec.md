@@ -8,7 +8,7 @@ Users configure a machine once and reuse their own skill collections across harn
 
 ### Requirement: Explicit onboarding
 
-Kitrun SHALL require `kitrun init` before a harness launch.
+Kitrun SHALL require `kitrun init` before a harness launch. Init SHALL show how to preview, launch, and activate the bundled installers for a detected harness.
 
 #### Scenario: Unconfigured launch
 
@@ -17,7 +17,12 @@ Kitrun SHALL require `kitrun init` before a harness launch.
 
 ### Requirement: Separate content locations
 
-Kitrun SHALL store `skillsDir` and `profilesDir` in `~/.config/kitrun/settings.jsonc`. It SHALL accept JSONC comments.
+Kitrun SHALL store `skillsDir` and `profilesDir` in `~/.config/kitrun/settings.jsonc`. It SHALL accept JSONC comments. Kitrun SHALL report unknown Kitrun fields and harness names before staging, credential retrieval, or native startup.
+
+#### Scenario: Unknown setting
+
+- **WHEN** a settings file contains an unknown field in a harness default or target definition
+- **THEN** preview and launch identify the field and settings file. Both exit with a nonzero status.
 
 #### Scenario: Default directories
 
