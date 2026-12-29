@@ -69,6 +69,11 @@
     "./scripts/docs-index.mjs": true
   },
   "layout": {
+    "optionsMenu": {
+      "components": {
+        "github": "https://github.com/instinct-1/kitrun-cli"
+      }
+    },
     "copyWidgets": {
       "context": false
     }
