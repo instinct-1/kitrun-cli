@@ -31,9 +31,11 @@ pub(super) fn prepare(
         .filter(|p| !matches!(*p, "xai" | "grok"));
     let mut config = launch_config(plan, custom_provider)?;
     let selected = plan.manage_hooks.then(|| hooks(plan)).transpose()?;
-    if plan.manage_hooks {
-        check_vendor_hooks(&home, &plan.cwd)?;
-    }
+    let vendor_switches = if plan.manage_hooks {
+        vendor_hook_switches(&config, &native, &home, &plan.cwd)?
+    } else {
+        Vec::new()
+    };
     if alternate || plan.manage_skills || plan.manage_hooks || custom_provider.is_some() {
         let dir = run_dir.join("grok-home");
         fs::create_dir(&dir)?;
@@ -88,17 +90,8 @@ pub(super) fn prepare(
                     &serde_json::to_vec(&json!({ "hooks": selected }))?,
                 )?;
             }
-            for (vendor, paths) in [
-                (
-                    "CLAUDE",
-                    &[".claude/settings.json", ".claude/settings.local.json"][..],
-                ),
-                ("CURSOR", &[".cursor/hooks.json"][..]),
-                ("CODEX", &[".codex/hooks.json"][..]),
-            ] {
-                if paths.iter().any(|path| has_hooks(&home.join(path))) {
-                    command.env(format!("GROK_{vendor}_HOOKS_ENABLED"), "false");
-                }
+            for switch in vendor_switches {
+                command.env(switch, "false");
             }
         } else {
             let hooks = native.join("hooks");
@@ -206,7 +199,8 @@ fn selected_skill_paths(config: &DocumentMut, plan: &Plan, home: &Path) -> Resul
     else {
         return Ok(result);
     };
-    let root = crate::history::worktree(&plan.cwd)?;
+    let cwd = plan.cwd.canonicalize()?;
+    let root = crate::history::worktree(&cwd)?;
     for item in paths {
         let path = item.as_str().context("Grok skill paths must be strings")?;
         let expanded = if path == "~" {
@@ -219,7 +213,7 @@ fn selected_skill_paths(config: &DocumentMut, plan: &Plan, home: &Path) -> Resul
         let absolute = if expanded.is_absolute() {
             expanded
         } else {
-            plan.cwd.join(expanded)
+            cwd.join(expanded)
         };
         let resolved = resolve_skill_path(&absolute)?;
         let repository = resolved.starts_with(&root);
@@ -233,6 +227,14 @@ fn selected_skill_paths(config: &DocumentMut, plan: &Plan, home: &Path) -> Resul
 }
 
 fn resolve_skill_path(path: &Path) -> Result<PathBuf> {
+    match path.canonicalize() {
+        Ok(resolved) => return Ok(resolved),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            return Err(error)
+                .with_context(|| format!("Resolving Grok skill path {}", path.display()));
+        }
+    }
     let mut normalized = PathBuf::new();
     for component in path.components() {
         match component {
@@ -260,6 +262,7 @@ pub(super) fn validate(plan: &Plan, resume_id: Option<&str>) -> Result<()> {
         .as_deref()
         .filter(|p| !matches!(*p, "xai" | "grok"));
     let config = launch_config(plan, provider)?;
+    let native = crate::config::grok_home()?;
     if plan.manage_skills {
         let home = env::var_os("HOME")
             .map(PathBuf::from)
@@ -270,34 +273,91 @@ pub(super) fn validate(plan: &Plan, resume_id: Option<&str>) -> Result<()> {
         let home = env::var_os("HOME")
             .map(PathBuf::from)
             .context("HOME is unset")?;
-        check_vendor_hooks(&home, &plan.cwd)?;
+        vendor_hook_switches(&config, &native, &home, &plan.cwd)?;
         hooks(plan)?;
     }
-    launch_instructions(&crate::config::grok_home()?, plan, resume_id)?;
+    launch_instructions(&native, plan, resume_id)?;
     Ok(())
 }
 
-fn check_vendor_hooks(home: &Path, cwd: &Path) -> Result<()> {
-    let root = crate::history::worktree(cwd)?;
-    for (vendor, paths) in [
+fn vendor_hook_switches(
+    config: &DocumentMut,
+    native: &Path,
+    home: &Path,
+    cwd: &Path,
+) -> Result<Vec<&'static str>> {
+    let cwd = cwd.canonicalize()?;
+    let root = crate::history::worktree(&cwd)?;
+    let mut switches = Vec::new();
+    for (vendor, switch, paths) in [
         (
             "Claude",
+            "GROK_CLAUDE_HOOKS_ENABLED",
             &[".claude/settings.json", ".claude/settings.local.json"][..],
         ),
-        ("Cursor", &[".cursor/hooks.json"][..]),
-        ("Codex", &[".codex/hooks.json"][..]),
+        (
+            "Cursor",
+            "GROK_CURSOR_HOOKS_ENABLED",
+            &[".cursor/hooks.json"][..],
+        ),
     ] {
-        if paths.iter().any(|path| has_hooks(&home.join(path))) {
-            for ancestor in cwd.ancestors().take_while(|p| p.starts_with(&root)) {
-                if paths.iter().any(|path| has_hooks(&ancestor.join(path))) {
-                    bail!(
-                        "Grok cannot replace personal {vendor} hooks while preserving repository {vendor} hooks"
-                    );
-                }
+        if !paths.iter().any(|path| has_hooks(&home.join(path)))
+            || !vendor_hooks_enabled(config, native, &vendor.to_ascii_lowercase(), switch)?
+        {
+            continue;
+        }
+        for ancestor in cwd.ancestors().take_while(|p| p.starts_with(&root)) {
+            if paths.iter().any(|path| has_hooks(&ancestor.join(path))) {
+                bail!(
+                    "Grok cannot replace personal {vendor} hooks while preserving repository {vendor} hooks"
+                );
             }
         }
+        switches.push(switch);
     }
-    Ok(())
+    Ok(switches)
+}
+
+fn vendor_hooks_enabled(
+    config: &DocumentMut,
+    native: &Path,
+    vendor: &str,
+    switch: &str,
+) -> Result<bool> {
+    if let Ok(value) = env::var(switch) {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "true" | "1" | "on" | "yes" | "enabled" => return Ok(true),
+            "false" | "0" | "off" | "no" | "disabled" => return Ok(false),
+            _ => {}
+        }
+    }
+    let setting = |doc: &DocumentMut| doc.get("compat")?.get(vendor)?.get("hooks")?.as_bool();
+    let file_setting = |path: &Path| -> Result<Option<bool>> {
+        let contents = match fs::read_to_string(path) {
+            Ok(contents) => contents,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error).with_context(|| format!("reading {}", path.display())),
+        };
+        let doc = contents
+            .parse()
+            .with_context(|| format!("parsing {}", path.display()))?;
+        Ok(setting(&doc))
+    };
+    let system = Path::new("/etc/grok");
+    for dir in [system, native] {
+        if let Some(enabled) = file_setting(&dir.join("requirements.toml"))? {
+            return Ok(enabled);
+        }
+    }
+    if let Some(enabled) = setting(config) {
+        return Ok(enabled);
+    }
+    for dir in [native, system] {
+        if let Some(enabled) = file_setting(&dir.join("managed_config.toml"))? {
+            return Ok(enabled);
+        }
+    }
+    Ok(true)
 }
 
 fn launch_config(plan: &Plan, custom_provider: Option<&str>) -> Result<DocumentMut> {

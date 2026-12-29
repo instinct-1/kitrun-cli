@@ -930,52 +930,152 @@ cat "$CLAUDE_CONFIG_DIR/settings.json"
 }
 
 #[test]
-fn grok_preserves_configured_roots_by_scope() {
+fn grok_preserves_configured_roots_by_scope_on_launch_and_resume() {
     let f = Fixture::new();
     f.ok(&["init"]);
-    let repo = f.dir.join("repo/custom-skills");
+    let repo = f.dir.join("repo");
+    assert!(
+        Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&repo)
+            .status()
+            .unwrap()
+            .success()
+    );
+    fs::create_dir_all(repo.join("sub")).unwrap();
+    let absolute = repo.join("absolute-skills");
     let personal = f.dir.join("outside-skills");
-    fs::create_dir_all(&repo).unwrap();
-    fs::create_dir_all(&personal).unwrap();
-    fs::create_dir_all(f.dir.join(".grok")).unwrap();
+    for path in [
+        repo.join("relative-skills"),
+        absolute.clone(),
+        personal.clone(),
+    ] {
+        fs::create_dir_all(path).unwrap();
+    }
+    let id = "00000000-0000-4000-9000-000000000112";
+    let session = f.dir.join(".grok/sessions/fixture").join(id);
+    fs::create_dir_all(&session).unwrap();
+    fs::write(
+        session.join("summary.json"),
+        json!({"info": {"id": id, "cwd": repo.join("sub")}}).to_string(),
+    )
+    .unwrap();
+    fs::write(session.join("system_prompt.txt"), "Native prompt").unwrap();
     fs::write(
         f.dir.join(".grok/config.toml"),
         format!(
-            "[skills]\npaths = [{:?}, {:?}]\n",
-            repo.to_str().unwrap(),
+            "[skills]\npaths = [\"../relative-skills\", {:?}, {:?}]\n",
+            absolute.to_str().unwrap(),
             personal.to_str().unwrap()
         ),
     )
     .unwrap();
     f.script("grok", "#!/bin/sh\ncat \"$GROK_HOME/config.toml\"\n");
-    let selected = f.ok(&["grok", "--skills="]);
-    assert!(selected.contains(repo.to_str().unwrap()));
-    assert!(!selected.contains(personal.to_str().unwrap()));
-    let excluded = f.ok(&["grok", "--ignore", "repo-skills"]);
-    assert!(!excluded.contains(repo.to_str().unwrap()));
-    assert!(excluded.contains(personal.to_str().unwrap()));
+    for resume in [
+        vec!["grok"],
+        vec!["grok", "--resume", id, "--reset", "skills,repo-skills"],
+    ] {
+        for (options, expected) in [
+            (
+                &["--skills="][..],
+                vec!["../relative-skills", absolute.to_str().unwrap()],
+            ),
+            (
+                &["--ignore", "repo-skills"][..],
+                vec![personal.to_str().unwrap()],
+            ),
+            (&["--skills=", "--ignore", "repo-skills"][..], vec![]),
+        ] {
+            let args = [resume.as_slice(), options].concat();
+            let preview = f.at("repo/sub", &[args.as_slice(), &["--dry-run"]].concat());
+            assert!(
+                preview.status.success(),
+                "{}",
+                String::from_utf8_lossy(&preview.stderr)
+            );
+            let launch = f.at("repo/sub", &args);
+            assert!(
+                launch.status.success(),
+                "{}",
+                String::from_utf8_lossy(&launch.stderr)
+            );
+            let config = String::from_utf8(launch.stdout)
+                .unwrap()
+                .parse::<toml_edit::DocumentMut>()
+                .unwrap();
+            let found: Vec<_> = config["skills"]["paths"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|entry| entry.as_str().unwrap())
+                .collect();
+            assert_eq!(found, expected);
+        }
+    }
 }
 
 #[test]
-fn grok_rejects_unrepresentable_vendor_hook_replacement() {
+fn grok_rejects_only_active_native_vendor_hook_conflicts() {
     let f = Fixture::new();
     f.ok(&["init"]);
-    for path in [
-        f.dir.join(".claude/settings.json"),
-        f.dir.join("repo/.claude/settings.json"),
+    for vendor in [
+        ".claude/settings.local.json",
+        ".cursor/hooks.json",
+        ".codex/hooks.json",
     ] {
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(
-            path,
-            r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"true"}]}]}}"#,
-        )
-        .unwrap();
+        for path in [f.dir.join(vendor), f.dir.join("repo").join(vendor)] {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(
+                path,
+                r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"true"}]}]}}"#,
+            )
+            .unwrap();
+        }
     }
     assert_rejected_before_staging(
         &f,
         &["grok", "--hooks="],
         "cannot replace personal Claude hooks",
     );
+    fs::create_dir_all(f.dir.join(".grok")).unwrap();
+    fs::write(
+        f.dir.join(".grok/config.toml"),
+        "[compat.claude]\nhooks = false\n",
+    )
+    .unwrap();
+    assert_rejected_before_staging(
+        &f,
+        &["grok", "--hooks="],
+        "cannot replace personal Cursor hooks",
+    );
+
+    f.script("grok", "#!/bin/sh\nprintf '%s:%s:%s' \"${GROK_CLAUDE_HOOKS_ENABLED-unset}\" \"${GROK_CURSOR_HOOKS_ENABLED-unset}\" \"${GROK_CODEX_HOOKS_ENABLED-unset}\"\n");
+    for preview in [&["--dry-run"][..], &[]] {
+        let args = [&["grok", "--hooks="][..], preview].concat();
+        let output = f
+            .command("repo", &args)
+            .env("GROK_CURSOR_HOOKS_ENABLED", "disabled")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        if preview.is_empty() {
+            assert_eq!(output.stdout, b"unset:disabled:unset");
+        }
+        let conflict = f
+            .command("repo", &args)
+            .env("GROK_CLAUDE_HOOKS_ENABLED", "true")
+            .output()
+            .unwrap();
+        assert!(!conflict.status.success());
+        assert!(
+            String::from_utf8_lossy(&conflict.stderr)
+                .contains("cannot replace personal Claude hooks")
+        );
+    }
 }
 
 fn assert_rejected_before_staging(f: &Fixture, args: &[&str], message: &str) {

@@ -235,8 +235,20 @@ mod tests {
         assert!(home.join("config.toml").is_file());
 
         fs::remove_file(socket).unwrap();
-        cleanup(&run).unwrap();
-        assert!(!run.exists());
+        // Other tests can fork while cleanup holds its close-on-exec lock.
+        // Retry like the next Kitrun launch while that child finishes exec.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        loop {
+            cleanup(&run).unwrap();
+            if !run.exists() {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "run lease stayed busy"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
         assert!(native.join("history").is_file());
         fs::remove_dir_all(root).unwrap();
     }
