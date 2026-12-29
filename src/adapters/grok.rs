@@ -1,4 +1,4 @@
-use super::{copy_skill, hooks, instructions, private_file};
+use super::{copy_skill, hooks, instructions, private_file, toml_table};
 use crate::model::Plan;
 use anyhow::{Context, Result, bail};
 use serde_json::json;
@@ -8,7 +8,7 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
 };
-use toml_edit::{Array, DocumentMut, value};
+use toml_edit::{Array, DocumentMut, Item, value};
 
 pub(super) fn prepare(
     command: &mut Command,
@@ -29,6 +29,8 @@ pub(super) fn prepare(
         .provider
         .as_deref()
         .filter(|p| !matches!(*p, "xai" | "grok"));
+    let mut config = launch_config(plan, custom_provider)?;
+    let selected = plan.manage_hooks.then(|| hooks(plan)).transpose()?;
     if alternate || plan.manage_skills || plan.manage_hooks || custom_provider.is_some() {
         let dir = run_dir.join("grok-home");
         fs::create_dir(&dir)?;
@@ -74,15 +76,8 @@ pub(super) fn prepare(
                 symlink(source, dir.join(directory))?;
             }
         }
-        let mut config = match &plan.base_config {
-            Some(path) => fs::read_to_string(path)?
-                .parse::<DocumentMut>()
-                .with_context(|| format!("parsing Grok base configuration {}", path.display()))?,
-            None => DocumentMut::new(),
-        };
-        if plan.manage_hooks {
+        if let Some(selected) = selected {
             config.remove("hooks");
-            let selected = hooks(plan)?;
             if !selected.is_empty() {
                 fs::create_dir(dir.join("hooks"))?;
                 private_file(
@@ -177,8 +172,9 @@ pub(super) fn prepare(
                     }
                 }
             }
-            config["skills"]["paths"] = value(paths);
-            config["skills"]["ignore"] = value(ignore);
+            let skills = toml_table(&mut config["skills"], "skills")?;
+            skills.insert("paths", value(paths));
+            skills.insert("ignore", value(ignore));
         } else {
             for folder in ["skills", "commands"] {
                 let source = native.join(folder);
@@ -187,33 +183,7 @@ pub(super) fn prepare(
                 }
             }
         }
-        if let Some(provider) = custom_provider {
-            let model = plan
-                .model_id
-                .as_deref()
-                .context("custom Grok provider requires a model")?;
-            if config
-                .get("model_providers")
-                .and_then(|table| table.get(provider))
-                .is_none()
-            {
-                bail!(
-                    "Grok provider {provider} is missing from [model_providers] in the base config"
-                );
-            }
-            config["model"][model]["model"] = value(model);
-            config["model"][model]["model_provider"] = value(provider);
-            if plan.credentials.len() == 1 {
-                let variable = plan.credentials.keys().next().unwrap();
-                config["model"][model]["env_key"] = value(variable);
-            }
-        }
         private_file(&dir.join("config.toml"), config.to_string().as_bytes())?;
-    }
-    if let Some(region) = &plan.region {
-        bail!(
-            "Grok target regions must be configured in the native provider endpoint (got {region})"
-        );
     }
     if let Some(model) = &plan.model_id {
         command.args(["--model", model]);
@@ -225,6 +195,59 @@ pub(super) fn prepare(
         command.args(["--session-id", id]);
     }
     Ok(())
+}
+
+pub(super) fn validate(plan: &Plan, resume_id: Option<&str>) -> Result<()> {
+    let provider = plan
+        .provider
+        .as_deref()
+        .filter(|p| !matches!(*p, "xai" | "grok"));
+    launch_config(plan, provider)?;
+    if plan.manage_hooks {
+        hooks(plan)?;
+    }
+    launch_instructions(&crate::config::grok_home()?, plan, resume_id)?;
+    Ok(())
+}
+
+fn launch_config(plan: &Plan, custom_provider: Option<&str>) -> Result<DocumentMut> {
+    if let Some(region) = &plan.region {
+        bail!(
+            "Grok target regions must be configured in the native provider endpoint (got {region})"
+        );
+    }
+    let mut config = match &plan.base_config {
+        Some(path) => fs::read_to_string(path)?
+            .parse::<DocumentMut>()
+            .with_context(|| format!("parsing Grok base configuration {}", path.display()))?,
+        None => DocumentMut::new(),
+    };
+    if plan.manage_skills {
+        toml_table(&mut config["skills"], "skills")?;
+    }
+    if let Some(provider) = custom_provider {
+        let model = plan
+            .model_id
+            .as_deref()
+            .context("custom Grok provider requires a model")?;
+        if config
+            .get("model_providers")
+            .and_then(|table| table.get(provider))
+            .and_then(Item::as_table_like)
+            .is_none()
+        {
+            bail!("Grok provider {provider} is missing from [model_providers] in the base config");
+        }
+        let models = toml_table(&mut config["model"], "model")?;
+        let model_config = toml_table(models.entry(model).or_insert(Item::None), "model entry")?;
+        model_config.insert("model", value(model));
+        model_config.insert("model_provider", value(provider));
+        if plan.credentials.len() == 1 {
+            let variable = plan.credentials.keys().next().unwrap();
+            model_config.insert("env_key", value(variable));
+        }
+    }
+    Ok(config)
 }
 
 fn has_hooks(path: &Path) -> bool {
@@ -246,6 +269,24 @@ fn apply_instructions(
     run_dir: &Path,
     resume_id: Option<&str>,
 ) -> Result<()> {
+    let (rules, prompt) = launch_instructions(native, plan, resume_id)?;
+    if let Some(rules) = rules.filter(|rules| !rules.is_empty()) {
+        command.args(["--rules", &rules]);
+    }
+    let Some(prompt) = prompt else {
+        return Ok(());
+    };
+    let path = run_dir.join("grok-system-prompt.txt");
+    private_file(&path, prompt.as_bytes())?;
+    command.arg("--system-prompt-file").arg(path);
+    Ok(())
+}
+
+fn launch_instructions(
+    native: &Path,
+    plan: &Plan,
+    resume_id: Option<&str>,
+) -> Result<(Option<String>, Option<String>)> {
     let mut text = instructions(plan)?;
     // Grok retains the initial skill listing in the conversation. Supply the
     // current selection separately while preserving those historical messages.
@@ -274,10 +315,7 @@ fn apply_instructions(
         );
     }
     let Some(id) = resume_id else {
-        if !text.is_empty() {
-            command.args(["--rules", &text]);
-        }
-        return Ok(());
+        return Ok((Some(text), None));
     };
     let snapshot = crate::history::grok_session_dir(&native.join("sessions"), id)?
         .map(|session| session.join("system_prompt.txt"))
@@ -286,7 +324,7 @@ fn apply_instructions(
         if !text.is_empty() {
             bail!("cannot refresh Grok instructions for {id}: native system prompt is missing");
         }
-        return Ok(());
+        return Ok((None, None));
     };
     // Grok reloads the saved system prompt on resume in preference to --rules.
     // Its native prompt-file override preserves the conversation, and this copy
@@ -300,12 +338,9 @@ fn apply_instructions(
             .context("Grok system prompt is missing the end of its Kitrun instruction block")?;
         prompt.replace_range(start..end + INSTRUCTIONS_END.len(), &text);
     } else if text.is_empty() {
-        return Ok(());
+        return Ok((None, None));
     } else {
         prompt.push_str(&format!("\n\n<human_rules>\n{text}\n</human_rules>"));
     }
-    let path = run_dir.join("grok-system-prompt.txt");
-    private_file(&path, prompt.as_bytes())?;
-    command.arg("--system-prompt-file").arg(path);
-    Ok(())
+    Ok((None, Some(prompt)))
 }

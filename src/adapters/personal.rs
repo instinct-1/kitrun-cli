@@ -12,25 +12,66 @@ pub(crate) fn hooks(plan: &Plan) -> Result<Map<String, Value>> {
     let mut combined: Map<String, Value> = Map::new();
     for profile in &plan.hooks {
         let path = profile.path.join("hooks.json");
-        let hook_file: Value = crate::config::read_json(&path)?;
-        let events = hook_file
-            .get("hooks")
-            .and_then(Value::as_object)
-            .with_context(|| format!("{} must contain a hooks object", path.display()))?;
-        for (event, groups) in events {
-            let groups = groups
-                .as_array()
-                .with_context(|| format!("{event} in {} must contain an array", path.display()))?;
+        for (event, groups) in read_hook_file(&path)? {
             let registrations = combined
                 .entry(event)
                 .or_insert_with(|| Value::Array(Vec::new()));
             registrations
                 .as_array_mut()
                 .unwrap()
-                .extend(groups.iter().cloned());
+                .extend(groups.as_array().unwrap().iter().cloned());
         }
     }
     Ok(combined)
+}
+
+pub(crate) fn read_hook_file(path: &Path) -> Result<Map<String, Value>> {
+    let hook_file: Value = crate::config::read_json(path)?;
+    let events = hook_file
+        .get("hooks")
+        .and_then(Value::as_object)
+        .with_context(|| format!("{} must contain a hooks object", path.display()))?;
+    for (event, groups) in events {
+        let location = || format!("{event} in {}", path.display());
+        let groups = groups
+            .as_array()
+            .with_context(|| format!("{} must contain an array", location()))?;
+        for group in groups {
+            if group
+                .get("matcher")
+                .is_some_and(|matcher| !matcher.is_string())
+            {
+                anyhow::bail!("{} has a hook group with a non-string matcher", location());
+            }
+            let actions = group
+                .get("hooks")
+                .and_then(Value::as_array)
+                .with_context(|| {
+                    format!("{} has a hook group without a hooks array", location())
+                })?;
+            for action in actions {
+                let kind = action
+                    .get("type")
+                    .and_then(Value::as_str)
+                    .filter(|kind| !kind.is_empty())
+                    .with_context(|| format!("{} has a hook without a type", location()))?;
+                let field = match kind {
+                    "command" => "command",
+                    "http" => "url",
+                    "prompt" | "agent" => "prompt",
+                    _ => continue,
+                };
+                if action
+                    .get(field)
+                    .and_then(Value::as_str)
+                    .is_none_or(str::is_empty)
+                {
+                    anyhow::bail!("{} has a {kind} hook without {field}", location());
+                }
+            }
+        }
+    }
+    Ok(events.clone())
 }
 
 pub(crate) fn copy_skill(source: &Source, root: &Path) -> Result<()> {

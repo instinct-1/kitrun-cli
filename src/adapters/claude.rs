@@ -11,51 +11,8 @@ pub(super) fn prepare(
     resume_id: Option<&str>,
     new_id: Option<&str>,
 ) -> Result<()> {
-    if let Some(provider) = &plan.provider {
-        let flag = match provider.as_str() {
-            "amazon-bedrock-runtime" => Some("CLAUDE_CODE_USE_BEDROCK"),
-            "google-vertex-ai" => Some("CLAUDE_CODE_USE_VERTEX"),
-            "microsoft-foundry" => Some("CLAUDE_CODE_USE_FOUNDRY"),
-            "anthropic" => None,
-            _ => bail!("claude target provider {provider} is not supported"),
-        };
-        for key in [
-            "CLAUDE_CODE_USE_BEDROCK",
-            "CLAUDE_CODE_USE_VERTEX",
-            "CLAUDE_CODE_USE_FOUNDRY",
-            "CLAUDE_CODE_USE_MANTLE",
-            "CLAUDE_CODE_USE_ANTHROPIC_AWS",
-            "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
-            "CLAUDE_CODE_USE_GATEWAY",
-        ] {
-            command.env(key, if flag == Some(key) { "1" } else { "0" });
-        }
-        if let Some(region) = &plan.region {
-            match provider.as_str() {
-                "amazon-bedrock-runtime" => {
-                    command.env("AWS_REGION", region);
-                }
-                "google-vertex-ai" => {
-                    command.env("CLOUD_ML_REGION", region);
-                }
-                _ => bail!("claude target provider {provider} does not accept a region"),
-            }
-        }
-    } else if plan.region.is_some() {
-        bail!("claude target region requires a provider");
-    }
-    if let Some(model) = &plan.model_id {
-        command.args(["--model", model]);
-    }
-
-    let native = crate::config::claude_home()?;
-    let alternate = plan
-        .base_config
-        .as_ref()
-        .is_some_and(|path| *path != native.join("settings.json"));
-    let isolate_user = plan.selection.skills.is_some() || plan.manage_hooks || alternate;
+    let (native, isolate_user, settings, excluded) = launch_settings(command, plan)?;
     let stage = run_dir.join("claude-content");
-    let mut settings = Map::new();
     if isolate_user {
         // Keep the real Claude home for keychain sign-in, session history, and
         // policy. Reapply the user's settings, with only selected hooks removed.
@@ -68,50 +25,6 @@ pub(super) fn prepare(
                 fs::create_dir_all(&staged)?;
                 symlink(native.join(entry), staged.join(entry))?;
             }
-        }
-        if let Some(path) = &plan.base_config {
-            settings = crate::config::read_json(path)?;
-        }
-        if plan.manage_hooks {
-            settings.insert("disableAllHooks".into(), Value::Bool(false));
-            settings.insert("hooks".into(), Value::Object(hooks(plan)?));
-        }
-    }
-
-    if plan.provider.is_some() {
-        // Claude's settings env block can override inherited process variables.
-        // Put routing flags in the launch overlay as well, with managed priority
-        // still controlled by Claude.
-        let overlay = settings.entry("env").or_insert_with(|| json!({}));
-        let overlay = overlay
-            .as_object_mut()
-            .context("claude settings env must be an object")?;
-        for (key, value) in command.get_envs() {
-            let key = key.to_string_lossy();
-            if (key.starts_with("CLAUDE_CODE_USE_")
-                || key == "AWS_REGION"
-                || key == "CLOUD_ML_REGION")
-                && let Some(value) = value
-            {
-                overlay.insert(key.into_owned(), json!(value.to_string_lossy()));
-            }
-        }
-    }
-
-    let excluded = if plan.selection.ignore_repo_skills {
-        repository_skill_names(&plan.cwd)?
-    } else {
-        Vec::new()
-    };
-    if !excluded.is_empty() {
-        let overrides = settings
-            .entry("skillOverrides")
-            .or_insert_with(|| json!({}));
-        let overrides = overrides
-            .as_object_mut()
-            .context("claude skillOverrides must be an object")?;
-        for name in &excluded {
-            overrides.insert(name.clone(), json!("off"));
         }
     }
     let plugin = run_dir.join("claude-plugin");
@@ -163,6 +76,111 @@ pub(super) fn prepare(
         command.args(["--session-id", id]);
     }
     Ok(())
+}
+
+pub(super) fn validate(plan: &Plan) -> Result<()> {
+    launch_settings(&mut Command::new("claude"), plan)?;
+    Ok(())
+}
+
+fn launch_settings(
+    command: &mut Command,
+    plan: &Plan,
+) -> Result<(std::path::PathBuf, bool, Map<String, Value>, Vec<String>)> {
+    if let Some(provider) = &plan.provider {
+        let flag = match provider.as_str() {
+            "amazon-bedrock-runtime" => Some("CLAUDE_CODE_USE_BEDROCK"),
+            "google-vertex-ai" => Some("CLAUDE_CODE_USE_VERTEX"),
+            "microsoft-foundry" => Some("CLAUDE_CODE_USE_FOUNDRY"),
+            "anthropic" => None,
+            _ => bail!("claude target provider {provider} is not supported"),
+        };
+        for key in [
+            "CLAUDE_CODE_USE_BEDROCK",
+            "CLAUDE_CODE_USE_VERTEX",
+            "CLAUDE_CODE_USE_FOUNDRY",
+            "CLAUDE_CODE_USE_MANTLE",
+            "CLAUDE_CODE_USE_ANTHROPIC_AWS",
+            "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
+            "CLAUDE_CODE_USE_GATEWAY",
+        ] {
+            command.env(key, if flag == Some(key) { "1" } else { "0" });
+        }
+        if let Some(region) = &plan.region {
+            match provider.as_str() {
+                "amazon-bedrock-runtime" => {
+                    command.env("AWS_REGION", region);
+                }
+                "google-vertex-ai" => {
+                    command.env("CLOUD_ML_REGION", region);
+                }
+                _ => bail!("claude target provider {provider} does not accept a region"),
+            }
+        }
+    } else if plan.region.is_some() {
+        bail!("claude target region requires a provider");
+    }
+    if let Some(model) = &plan.model_id {
+        command.args(["--model", model]);
+    }
+
+    let native = crate::config::claude_home()?;
+    let alternate = plan
+        .base_config
+        .as_ref()
+        .is_some_and(|path| *path != native.join("settings.json"));
+    let isolate_user = plan.selection.skills.is_some() || plan.manage_hooks || alternate;
+    let mut settings = Map::new();
+    if let Some(path) = &plan.base_config {
+        let base = crate::config::read_json(path)?;
+        if isolate_user {
+            settings = base;
+        }
+    }
+    if isolate_user {
+        if plan.manage_hooks {
+            settings.insert("disableAllHooks".into(), Value::Bool(false));
+            settings.insert("hooks".into(), Value::Object(hooks(plan)?));
+        }
+    }
+
+    if plan.provider.is_some() {
+        // Claude's settings env block can override inherited process variables.
+        // Put routing flags in the launch overlay as well, with managed priority
+        // still controlled by Claude.
+        let overlay = settings.entry("env").or_insert_with(|| json!({}));
+        let overlay = overlay
+            .as_object_mut()
+            .context("claude settings env must be an object")?;
+        for (key, value) in command.get_envs() {
+            let key = key.to_string_lossy();
+            if (key.starts_with("CLAUDE_CODE_USE_")
+                || key == "AWS_REGION"
+                || key == "CLOUD_ML_REGION")
+                && let Some(value) = value
+            {
+                overlay.insert(key.into_owned(), json!(value.to_string_lossy()));
+            }
+        }
+    }
+
+    let excluded = if plan.selection.ignore_repo_skills {
+        repository_skill_names(&plan.cwd)?
+    } else {
+        Vec::new()
+    };
+    if !excluded.is_empty() {
+        let overrides = settings
+            .entry("skillOverrides")
+            .or_insert_with(|| json!({}));
+        let overrides = overrides
+            .as_object_mut()
+            .context("claude skillOverrides must be an object")?;
+        for name in &excluded {
+            overrides.insert(name.clone(), json!("off"));
+        }
+    }
+    Ok((native, isolate_user, settings, excluded))
 }
 
 fn repository_skill_names(cwd: &Path) -> Result<Vec<String>> {

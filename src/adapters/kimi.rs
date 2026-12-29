@@ -1,10 +1,10 @@
-use super::{instructions, link_skills, write_private};
+use super::{instructions, link_skills, toml_table, write_private};
 use crate::{config::kimi_home, model::Plan};
 use anyhow::{Context, Result, bail};
 use std::{
     fs,
     os::unix::fs::{DirBuilderExt, symlink},
-    path::Path,
+    path::{Path, PathBuf},
     process::Command,
 };
 use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, TableLike, value};
@@ -16,9 +16,9 @@ pub(super) fn prepare(
     resume_id: Option<&str>,
 ) -> Result<()> {
     let native = std::path::absolute(kimi_home()?)?;
-    let native_config = native.join("config.toml");
-    let base = plan.base_config.as_deref().unwrap_or(&native_config);
     let manage_skills = plan.manage_skills || plan.selection.ignore_repo_skills;
+    let (config, resume_context) =
+        launch_config(command, plan, &native, run_dir, resume_id, manage_skills)?;
     if manage_skills {
         let dir = run_dir.join("kimi-skills");
         link_skills(&dir, &plan.skills)?;
@@ -27,21 +27,8 @@ pub(super) fn prepare(
 
     let home = run_dir.join("kimi-home");
     fs::create_dir(&home)?;
-    let mut config = read_config(base, base == native_config)?;
-    if plan.manage_hooks {
-        config["hooks"] = Item::ArrayOfTables(selected_hooks(plan)?);
-    }
-    if manage_skills {
-        config.remove("extra_skill_dirs");
-        config.remove("extraSkillDirs");
-    }
-    if resume_id.is_none() {
-        register_session_hook(&mut config, run_dir)?;
-    } else if !plan.instructions.is_empty() || manage_skills {
-        register_resume_context(&mut config, plan, run_dir, manage_skills)?;
-    }
-    if plan.target.is_some() {
-        target(command, plan, &mut config)?;
+    if let Some((path, content)) = resume_context {
+        write_private(&path, &content)?;
     }
     write_private(&home.join("config.toml"), &config.to_string())?;
 
@@ -83,7 +70,7 @@ pub(super) fn prepare(
             // Personal plugins can supply hooks and skills outside config.toml.
             isolate_plugins(
                 &native.join(name),
-                &home.join(name),
+                Some(&home.join(name)),
                 plan.manage_hooks,
                 manage_skills,
             )?;
@@ -103,6 +90,65 @@ pub(super) fn prepare(
         command.args(["--session", id]);
     }
     Ok(())
+}
+
+pub(super) fn validate(plan: &Plan, resume_id: Option<&str>) -> Result<()> {
+    let native = std::path::absolute(kimi_home()?)?;
+    let manage_skills = plan.manage_skills || plan.selection.ignore_repo_skills;
+    launch_config(
+        &mut Command::new("kimi"),
+        plan,
+        &native,
+        Path::new("."),
+        resume_id,
+        manage_skills,
+    )?;
+    if plan.manage_hooks || manage_skills {
+        isolate_plugins(
+            &native.join("plugins"),
+            None,
+            plan.manage_hooks,
+            manage_skills,
+        )?;
+    }
+    Ok(())
+}
+
+fn launch_config(
+    command: &mut Command,
+    plan: &Plan,
+    native: &Path,
+    run_dir: &Path,
+    resume_id: Option<&str>,
+    manage_skills: bool,
+) -> Result<(DocumentMut, Option<(PathBuf, String)>)> {
+    let native_config = native.join("config.toml");
+    let base = plan.base_config.as_deref().unwrap_or(&native_config);
+    let mut config = read_config(base, base == native_config)?;
+    if plan.manage_hooks {
+        config["hooks"] = Item::ArrayOfTables(selected_hooks(plan)?);
+    }
+    if manage_skills {
+        config.remove("extra_skill_dirs");
+        config.remove("extraSkillDirs");
+    }
+    let resume_context = if resume_id.is_none() {
+        register_session_hook(&mut config, run_dir)?;
+        None
+    } else if !plan.instructions.is_empty() || manage_skills {
+        Some(register_resume_context(
+            &mut config,
+            plan,
+            run_dir,
+            manage_skills,
+        )?)
+    } else {
+        None
+    };
+    if plan.target.is_some() {
+        target(command, plan, &mut config)?;
+    }
+    Ok((config, resume_context))
 }
 
 fn read_optional(path: &Path) -> Result<String> {
@@ -167,7 +213,7 @@ fn register_resume_context(
     plan: &Plan,
     run_dir: &Path,
     manage_skills: bool,
-) -> Result<()> {
+) -> Result<(PathBuf, String)> {
     let mut context = instructions(plan)?;
     if manage_skills {
         context.push_str("\n\nCurrent user and repository skills for this session");
@@ -180,16 +226,14 @@ fn register_resume_context(
         }
     }
     let path = run_dir.join("kimi-resume-context.json");
-    write_private(
-        &path,
-        &serde_json::to_string(
-            &serde_json::json!({"hookSpecificOutput": {"additionalContext": context}}),
-        )?,
+    let content = serde_json::to_string(
+        &serde_json::json!({"hookSpecificOutput": {"additionalContext": context}}),
     )?;
     let mut registration = Table::new();
     registration["event"] = value("UserPromptSubmit");
     registration["command"] = value(format!("cat {}", shell_quote(&path)?));
-    append_hook(config, registration)
+    append_hook(config, registration)?;
+    Ok((path, content))
 }
 
 fn append_hook(config: &mut DocumentMut, registration: Table) -> Result<()> {
@@ -316,15 +360,20 @@ fn target(command: &mut Command, plan: &Plan, config: &mut DocumentMut) -> Resul
         alias_table.insert("max_context_size", value(262144));
     }
 
-    config["providers"]["kitrun-launch"] = entry;
-    config["models"]["kitrun-launch"] = alias;
+    toml_table(&mut config["providers"], "providers")?.insert("kitrun-launch", entry);
+    toml_table(&mut config["models"], "models")?.insert("kitrun-launch", alias);
     config["default_model"] = value("kitrun-launch");
     command.env_remove("KIMI_MODEL_NAME");
     command.args(["--model", "kitrun-launch"]);
     Ok(())
 }
 
-fn isolate_plugins(native: &Path, isolated: &Path, hooks: bool, skills: bool) -> Result<()> {
+fn isolate_plugins(
+    native: &Path,
+    isolated: Option<&Path>,
+    hooks: bool,
+    skills: bool,
+) -> Result<()> {
     let path = native.join("installed.json");
     if !path.is_file() {
         return Ok(());
@@ -334,7 +383,9 @@ fn isolate_plugins(native: &Path, isolated: &Path, hooks: bool, skills: bool) ->
     let records = data["plugins"]
         .as_array_mut()
         .context("invalid Kimi installed plugin list")?;
-    fs::create_dir(isolated)?;
+    if let Some(isolated) = isolated {
+        fs::create_dir(isolated)?;
+    }
     for (index, record) in records.iter_mut().enumerate() {
         if record["enabled"].as_bool() != Some(true) {
             continue;
@@ -365,15 +416,21 @@ fn isolate_plugins(native: &Path, isolated: &Path, hooks: bool, skills: bool) ->
             object.insert("skills".into(), serde_json::json!([]));
             object.remove("skillInstructions");
         }
+        let Some(isolated) = isolated else {
+            continue;
+        };
         let destination = isolated.join(index.to_string());
         copy_plugin(root, &destination, Some(Path::new(manifest)))?;
         write_private(&destination.join(manifest), &serde_json::to_string(&data)?)?;
         record["root"] = serde_json::json!(destination);
     }
-    write_private(
-        &isolated.join("installed.json"),
-        &serde_json::to_string(&data)?,
-    )
+    if let Some(isolated) = isolated {
+        write_private(
+            &isolated.join("installed.json"),
+            &serde_json::to_string(&data)?,
+        )?;
+    }
+    Ok(())
 }
 
 fn copy_plugin(source: &Path, destination: &Path, skip: Option<&Path>) -> Result<()> {

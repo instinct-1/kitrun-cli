@@ -24,53 +24,20 @@ pub(super) fn prepare(
         command.args(["--session", id]);
     }
 
-    let native = opencode_home()?;
-    let base = plan.base_config.as_deref();
-    let native_override = env::var_os("OPENCODE_CONFIG")
-        .filter(|path| !path.is_empty())
-        .map(PathBuf::from);
-    let discovered = native_override
-        .iter()
-        .cloned()
-        .chain(["opencode.jsonc", "opencode.json", "config.json"].map(|name| native.join(name)))
-        .find(|path| path.is_file());
-    let alternate = base.is_some_and(|file| discovered.as_deref() != Some(file));
     let manage_skills = plan.manage_skills || plan.selection.ignore_repo_skills;
-    if alternate || plan.manage_hooks || manage_skills || plan.target.is_some() {
+    let overlay = launch_overlay(command, plan, manage_skills)?;
+    if let Some((native, config, project_dirs)) = launch_config(plan, manage_skills)? {
         let isolated = run_dir.join("opencode-config");
         fs::create_dir(&isolated)?;
-        let mut config = Value::Object(Map::new());
-        stage_global(
-            &native,
-            &isolated,
-            alternate,
-            plan.manage_hooks,
-            manage_skills,
-            &mut config,
-        )?;
-        if alternate {
-            let file = base.unwrap();
-            merge(
-                &mut config,
-                read_config(file, plan.manage_hooks, manage_skills)?,
-            );
-        } else if let Some(file) = &native_override {
-            merge(
-                &mut config,
-                read_config(file, plan.manage_hooks, manage_skills)?,
-            );
-        }
+        stage_global(&native, &isolated, plan.manage_hooks, manage_skills)?;
         if plan.manage_hooks {
             stage_selected_hooks(plan, &isolated)?;
         }
         if manage_skills {
             // OpenCode's .agents discovery has no independent opt-out. Disable
             // project discovery and stage the same project config without skill sources.
-            if !disabled(
-                "OPENCODE_CONFIG_PROJECT_DISABLE",
-                "OPENCODE_DISABLE_PROJECT_CONFIG",
-            ) {
-                stage_project(&plan.cwd, &isolated, &mut config)?;
+            for dir in project_dirs {
+                stage_project_assets(&dir, &isolated)?;
             }
             command.env("OPENCODE_CONFIG_PROJECT_DISABLE", "1");
             command.env("OPENCODE_DISABLE_CLAUDE_CODE_SKILLS", "1");
@@ -99,6 +66,91 @@ pub(super) fn prepare(
         command.env_remove("OPENCODE_CONFIG");
     }
 
+    if let Some(overlay) = overlay {
+        command.env("OPENCODE_CONFIG_CONTENT", serde_json::to_string(&overlay)?);
+    }
+    Ok(())
+}
+
+pub(super) fn validate(plan: &Plan) -> Result<()> {
+    let manage_skills = plan.manage_skills || plan.selection.ignore_repo_skills;
+    launch_config(plan, manage_skills)?;
+    launch_overlay(&mut Command::new("opencode"), plan, manage_skills)?;
+    if plan.manage_hooks {
+        selected_hooks(plan)?;
+    }
+    Ok(())
+}
+
+fn launch_config(
+    plan: &Plan,
+    manage_skills: bool,
+) -> Result<Option<(PathBuf, Value, Vec<PathBuf>)>> {
+    let native = opencode_home()?;
+    let base = plan.base_config.as_deref();
+    let native_override = env::var_os("OPENCODE_CONFIG")
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from);
+    let discovered = native_override
+        .iter()
+        .cloned()
+        .chain(["opencode.jsonc", "opencode.json", "config.json"].map(|name| native.join(name)))
+        .find(|path| path.is_file());
+    let alternate = base.is_some_and(|file| discovered.as_deref() != Some(file));
+    let isolated = alternate || plan.manage_hooks || manage_skills || plan.target.is_some();
+    let mut config = Value::Object(Map::new());
+    if !alternate {
+        for file in ["config.json", "opencode.json", "opencode.jsonc"] {
+            let path = native.join(file);
+            if path.is_file() {
+                merge(
+                    &mut config,
+                    read_config(&path, plan.manage_hooks, manage_skills)?,
+                );
+            }
+        }
+    }
+    if let Some(file) = if alternate {
+        base
+    } else {
+        native_override.as_deref()
+    } {
+        merge(
+            &mut config,
+            read_config(file, plan.manage_hooks, manage_skills)?,
+        );
+    }
+    let mut dirs = Vec::new();
+    if !disabled(
+        "OPENCODE_CONFIG_PROJECT_DISABLE",
+        "OPENCODE_DISABLE_PROJECT_CONFIG",
+    ) {
+        dirs = project_dirs(&plan.cwd);
+        for dir in &dirs {
+            for file in [
+                "opencode.json",
+                "opencode.jsonc",
+                ".opencode/opencode.json",
+                ".opencode/opencode.jsonc",
+            ] {
+                let path = dir.join(file);
+                if path.is_file() {
+                    let content = read_config(&path, false, manage_skills)?;
+                    if manage_skills {
+                        merge(&mut config, content);
+                    }
+                }
+            }
+        }
+    }
+    Ok(isolated.then_some((native, config, dirs)))
+}
+
+fn launch_overlay(
+    command: &mut Command,
+    plan: &Plan,
+    manage_skills: bool,
+) -> Result<Option<Value>> {
     let mut overlay = match env::var("OPENCODE_CONFIG_CONTENT") {
         Ok(raw) => parse_config(&raw, "OPENCODE_CONFIG_CONTENT")?,
         Err(env::VarError::NotPresent) => Value::Object(Map::new()),
@@ -132,10 +184,7 @@ pub(super) fn prepare(
         target(command, plan, &mut overlay)?;
         changed = true;
     }
-    if changed {
-        command.env("OPENCODE_CONFIG_CONTENT", serde_json::to_string(&overlay)?);
-    }
-    Ok(())
+    Ok(changed.then_some(overlay))
 }
 
 fn disabled(current: &str, legacy: &str) -> bool {
@@ -192,17 +241,9 @@ fn read_config(path: &Path, manage_hooks: bool, manage_skills: bool) -> Result<V
 fn stage_global(
     native: &Path,
     isolated: &Path,
-    alternate: bool,
     manage_hooks: bool,
     manage_skills: bool,
-    config: &mut Value,
 ) -> Result<()> {
-    for file in ["config.json", "opencode.json", "opencode.jsonc"] {
-        let path = native.join(file);
-        if !alternate && path.is_file() {
-            merge(config, read_config(&path, manage_hooks, manage_skills)?);
-        }
-    }
     if native.is_dir() {
         for item in fs::read_dir(native)? {
             let item = item?;
@@ -225,48 +266,39 @@ fn stage_global(
     Ok(())
 }
 
-fn stage_project(cwd: &Path, isolated: &Path, config: &mut Value) -> Result<()> {
+fn project_dirs(cwd: &Path) -> Vec<PathBuf> {
     let root = cwd.ancestors().find(|dir| dir.join(".git").exists());
     let mut dirs = cwd
         .ancestors()
         .take_while(|dir| root.is_none_or(|root| dir.starts_with(root)))
         .collect::<Vec<_>>();
     dirs.reverse();
-    for dir in dirs {
-        for file in [
-            "opencode.json",
-            "opencode.jsonc",
-            ".opencode/opencode.json",
-            ".opencode/opencode.jsonc",
-        ] {
-            let file = dir.join(file);
-            if file.is_file() {
-                merge(config, read_config(&file, false, true)?);
-            }
+    dirs.into_iter().map(Path::to_path_buf).collect()
+}
+
+fn stage_project_assets(dir: &Path, isolated: &Path) -> Result<()> {
+    let project = dir.join(".opencode");
+    // Preserve project Markdown assets. Registered package plugins are carried
+    // through the project config above.
+    for name in [
+        "agent",
+        "agents",
+        "command",
+        "commands",
+        "reference",
+        "references",
+        "mode",
+        "modes",
+    ] {
+        let src = project.join(name);
+        if src.is_dir() {
+            stage_assets(&src, &isolated.join(name))?;
         }
-        let project = dir.join(".opencode");
-        // Preserve project Markdown assets. Registered package plugins are carried
-        // through the project config above.
-        for name in [
-            "agent",
-            "agents",
-            "command",
-            "commands",
-            "reference",
-            "references",
-            "mode",
-            "modes",
-        ] {
-            let src = project.join(name);
-            if src.is_dir() {
-                stage_assets(&src, &isolated.join(name))?;
-            }
-        }
-        for name in ["plugin", "plugins"] {
-            let src = project.join(name);
-            if src.is_dir() {
-                stage_assets(&src, &isolated.join(name))?;
-            }
+    }
+    for name in ["plugin", "plugins"] {
+        let src = project.join(name);
+        if src.is_dir() {
+            stage_assets(&src, &isolated.join(name))?;
         }
     }
     Ok(())
@@ -297,6 +329,14 @@ fn stage_assets(src: &Path, dest: &Path) -> Result<()> {
 fn stage_selected_hooks(plan: &Plan, isolated: &Path) -> Result<()> {
     let destination = isolated.join("plugins");
     fs::create_dir(&destination)?;
+    for (path, name) in selected_hooks(plan)? {
+        symlink(path, destination.join(name))?;
+    }
+    Ok(())
+}
+
+fn selected_hooks(plan: &Plan) -> Result<Vec<(PathBuf, std::ffi::OsString)>> {
+    let mut selected = Vec::new();
     for (ordinal, profile) in plan.hooks.iter().enumerate() {
         let dir = profile.path.join("plugins");
         let mut plugins = fs::read_dir(&dir)
@@ -318,7 +358,7 @@ fn stage_selected_hooks(plan: &Plan, isolated: &Path) -> Result<()> {
                 .with_context(|| format!("resolving OpenCode plugin {}", path.display()))?;
             let mut name = std::ffi::OsString::from(format!("kitrun-{ordinal:06}-"));
             name.push(entry.file_name());
-            symlink(path, destination.join(name))?;
+            selected.push((path, name));
             count += 1;
         }
         if count == 0 {
@@ -329,7 +369,7 @@ fn stage_selected_hooks(plan: &Plan, isolated: &Path) -> Result<()> {
             );
         }
     }
-    Ok(())
+    Ok(selected)
 }
 
 fn file_url(path: &Path) -> Result<String> {

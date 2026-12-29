@@ -194,6 +194,7 @@ fn run() -> Result<i32> {
     {
         history::check_codex_provider(&record.id, target, provider)?;
     }
+    adapters::validate(&plan, record.as_ref().map(|r| r.id.as_str()))?;
     if opts.get_flag("dry-run") {
         let mut preview = serde_json::to_value(&plan)?;
         let saved = record.as_ref().map(|r| &r.selection);

@@ -10,7 +10,7 @@ mod kimi;
 mod opencode;
 mod personal;
 use personal::private_file;
-pub(crate) use personal::{copy_skill, hooks};
+pub(crate) use personal::{copy_skill, hooks, read_hook_file};
 
 pub fn prepare(
     command: &mut Command,
@@ -26,6 +26,36 @@ pub fn prepare(
         "opencode" => opencode::prepare(command, plan, run_dir, resume_id, new_id),
         other => bail!("no native adapter for {other}"),
     }
+}
+
+pub(crate) fn validate(plan: &Plan, resume_id: Option<&str>) -> Result<()> {
+    instructions(plan)?;
+    for skill in &plan.skills {
+        // Built-in skills may be installed after validation during a real launch.
+        if skill.origin != "built-in" {
+            fs::File::open(skill.path.join("SKILL.md"))
+                .with_context(|| format!("reading skill {}", skill.path.display()))?;
+        }
+    }
+    match plan.harness.as_str() {
+        "codex" => crate::codex::validate(plan),
+        "claude" => claude::validate(plan),
+        "grok" => grok::validate(plan, resume_id),
+        "kimi" => kimi::validate(plan, resume_id),
+        "opencode" => opencode::validate(plan),
+        other => bail!("no native adapter for {other}"),
+    }
+}
+
+pub(crate) fn toml_table<'a>(
+    item: &'a mut toml_edit::Item,
+    key: &str,
+) -> Result<&'a mut dyn toml_edit::TableLike> {
+    if item.is_none() {
+        *item = toml_edit::Item::Table(toml_edit::Table::new());
+    }
+    item.as_table_like_mut()
+        .with_context(|| format!("{key} must be a TOML table"))
 }
 
 fn instructions(plan: &Plan) -> Result<String> {

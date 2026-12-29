@@ -565,3 +565,134 @@ fn recursive_globs_match_zero_or_more_categories_for_all_content() {
     }
     assert!(!f.dir.join("last-run").exists());
 }
+
+#[test]
+fn preview_and_launch_reject_invalid_native_configs_before_staging() {
+    let f = Fixture::new();
+    f.ok(&["init"]);
+    for (harness, file, invalid) in [
+        ("claude", ".claude/settings.json", "[]"),
+        ("codex", ".codex/config.toml", "[broken"),
+        ("grok", ".grok/config.toml", "[broken"),
+        ("kimi", ".kimi-code/config.toml", "[broken"),
+        ("opencode", ".config/opencode/opencode.jsonc", "[]"),
+    ] {
+        let path = f.dir.join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, invalid).unwrap();
+        assert_rejected_before_staging(&f, &[harness], path.file_name().unwrap().to_str().unwrap());
+    }
+}
+
+#[test]
+fn preview_and_launch_reject_invalid_hook_profiles_before_staging() {
+    let f = Fixture::new();
+    f.ok(&["init"]);
+    for (harness, file, invalid, error) in [
+        (
+            "claude",
+            "hooks.json",
+            r#"{"hooks":{"Stop":[{"hooks":[{"type":"command"}]}]}}"#,
+            "without command",
+        ),
+        (
+            "codex",
+            "hooks.json",
+            r#"{"hooks":{"Stop":[{}]}}"#,
+            "without a hooks array",
+        ),
+        (
+            "grok",
+            "hooks.json",
+            r#"{"hooks":{"Stop":{}}}"#,
+            "must contain an array",
+        ),
+        (
+            "kimi",
+            "hooks.toml",
+            "[[hooks]]\nevent = 'SessionStart'",
+            "no command",
+        ),
+        (
+            "opencode",
+            "plugins/README.md",
+            "No plugin",
+            "no plugin entry",
+        ),
+    ] {
+        let path = f
+            .dir
+            .join(".config/kitrun/profiles/hooks/broken")
+            .join(harness)
+            .join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, invalid).unwrap();
+        assert_rejected_before_staging(&f, &[harness, "-H", "broken"], error);
+    }
+}
+
+#[test]
+fn preview_and_launch_agree_on_adapter_target_errors() {
+    let f = Fixture::new();
+    f.ok(&["init"]);
+    f.settings(json!({
+        "skillsDir": "skills",
+        "profilesDir": "profiles",
+        "targets": {
+            "bad": {
+                "provider": "missing",
+                "harnesses": {
+                    "claude": {},
+                    "grok": {"defaultModel": "test", "models": {"test":"example"}},
+                    "kimi": {"defaultModel": "test", "models": {"test":"example"}},
+                    "opencode": {}
+                }
+            }
+        }
+    }));
+    for (harness, error) in [
+        ("claude", "provider missing is not supported"),
+        ("grok", "missing from [model_providers]"),
+        ("kimi", "missing from the native configuration"),
+        ("opencode", "requires a model mapping"),
+    ] {
+        assert_rejected_before_staging(&f, &[harness, "--target", "bad"], error);
+    }
+}
+
+#[test]
+fn claude_launch_explicitly_enables_selected_hooks() {
+    let f = Fixture::new();
+    f.ok(&["init"]);
+    let settings = f.dir.join(".claude/settings.json");
+    fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    fs::write(
+        &settings,
+        r#"{"disableAllHooks":true,"hooks":{"Stop":[{"hooks":[{"type":"command","command":"old"}]}]}}"#,
+    )
+    .unwrap();
+    let profile = f.dir.join(".config/kitrun/profiles/hooks/marker/claude");
+    fs::create_dir_all(&profile).unwrap();
+    fs::write(
+        profile.join("hooks.json"),
+        r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"new"}]}]}}"#,
+    )
+    .unwrap();
+    f.script("claude", "#!/bin/sh\nwhile [ \"$#\" -gt 0 ]; do\n  if [ \"$1\" = --settings ]; then cat \"$2\"; exit; fi\n  shift\ndone\nexit 2\n");
+    let overlay: Value = serde_json::from_str(&f.ok(&["claude", "-H", "marker"])).unwrap();
+    assert_eq!(overlay["disableAllHooks"], false);
+    assert_eq!(overlay["hooks"]["Stop"][0]["hooks"][0]["command"], "new");
+    assert!(fs::read_to_string(settings).unwrap().contains("\"old\""));
+}
+
+fn assert_rejected_before_staging(f: &Fixture, args: &[&str], message: &str) {
+    let preview = f.run(&[args, &["--dry-run"]].concat());
+    let launch = f.run(args);
+    assert!(!preview.status.success());
+    assert!(!launch.status.success());
+    assert_eq!(preview.stderr, launch.stderr);
+    let error = String::from_utf8_lossy(&preview.stderr);
+    assert!(error.contains(message), "{error}");
+    assert!(preview.stdout.is_empty());
+    assert!(!f.dir.join(".local/state/kitrun/runs").exists());
+}

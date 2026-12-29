@@ -1,3 +1,4 @@
+use crate::adapters::toml_table;
 use crate::model::Plan;
 use anyhow::{Context, Result, bail};
 use std::{
@@ -72,15 +73,7 @@ fn set_skills(
     for root in roots {
         skill_files(&root, &mut files, &mut visited)?;
     }
-    let mut entries = match doc["skills"]
-        .as_table_like_mut()
-        .and_then(|t| t.remove("config"))
-    {
-        Some(item) => item
-            .into_array_of_tables()
-            .map_err(|_| anyhow::anyhow!("Invalid native skills.config"))?,
-        None => ArrayOfTables::new(),
-    };
+    let mut entries = native_skill_config(doc)?;
     for file in files {
         if !keep.contains(&fs::canonicalize(&file)?) {
             let mut entry = Table::new();
@@ -97,6 +90,16 @@ fn set_skills(
         );
     }
     Ok(())
+}
+
+fn native_skill_config(doc: &mut DocumentMut) -> Result<ArrayOfTables> {
+    let entries = match toml_table(&mut doc["skills"], "skills")?.remove("config") {
+        Some(item) => item
+            .into_array_of_tables()
+            .map_err(|_| anyhow::anyhow!("Invalid native skills.config"))?,
+        None => ArrayOfTables::new(),
+    };
+    Ok(entries)
 }
 
 fn hooks(plan: &Plan, native: &Path, run: &Path) -> Result<()> {
@@ -161,14 +164,25 @@ fn inherit_hook_state(doc: &mut DocumentMut, native: &Path, run: &Path) {
     }
 }
 
-pub fn prepare(cmd: &mut Command, plan: &Plan, run: &Path) -> Result<()> {
-    let home = PathBuf::from(env::var_os("HOME").context("HOME is unset")?);
-    let native = env::var_os("CODEX_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".codex"));
-    if run == native {
-        bail!("The Codex launch home must be private to this session");
+pub(crate) fn validate(plan: &Plan) -> Result<()> {
+    let mut config = launch_config(plan)?;
+    if plan.manage_skills {
+        native_skill_config(&mut config)?;
     }
+    if plan.manage_hooks {
+        crate::adapters::hooks(plan)?;
+    } else {
+        let native =
+            crate::config::env_path("CODEX_HOME").unwrap_or(crate::config::home()?.join(".codex"));
+        let path = native.join("hooks.json");
+        if path.is_file() {
+            crate::adapters::read_hook_file(&path)?;
+        }
+    }
+    Ok(())
+}
+
+fn launch_config(plan: &Plan) -> Result<DocumentMut> {
     let mut doc = match plan.base_config.as_ref() {
         Some(path) => fs::read_to_string(path)?
             .parse::<DocumentMut>()
@@ -183,15 +197,31 @@ pub fn prepare(cmd: &mut Command, plan: &Plan, run: &Path) -> Result<()> {
         if provider.starts_with("amazon-bedrock")
             && let Some(region) = &plan.region
         {
-            doc["model_providers"][provider]["aws"]["region"] = value(region.as_str());
+            let providers = toml_table(&mut doc["model_providers"], "model_providers")?;
+            let provider = providers.entry(provider).or_insert(Item::None);
+            let provider = toml_table(provider, "model provider")?;
+            let aws = provider.entry("aws").or_insert(Item::None);
+            toml_table(aws, "model provider aws")?.insert("region", value(region.as_str()));
         }
     }
     if !plan.credentials.is_empty() {
-        doc["features"]["shell_snapshot"] = value(false);
+        toml_table(&mut doc["features"], "features")?.insert("shell_snapshot", value(false));
     }
     if plan.manage_hooks && !plan.hooks.is_empty() {
-        doc["features"]["hooks"] = value(true);
+        toml_table(&mut doc["features"], "features")?.insert("hooks", value(true));
     }
+    Ok(doc)
+}
+
+pub fn prepare(cmd: &mut Command, plan: &Plan, run: &Path) -> Result<()> {
+    let home = PathBuf::from(env::var_os("HOME").context("HOME is unset")?);
+    let native = env::var_os("CODEX_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".codex"));
+    if run == native {
+        bail!("The Codex launch home must be private to this session");
+    }
+    let mut doc = launch_config(plan)?;
     // Keep authentication and installed extensions under their native owner.
     for name in [
         "auth.json",
