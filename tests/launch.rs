@@ -864,6 +864,55 @@ fn claude_preserves_hook_disable_settings_and_rejects_conflicts() {
     assert_eq!(overlay["hooks"]["Stop"][0]["hooks"][0]["command"], "new");
 }
 
+#[test]
+fn grok_preserves_configured_roots_by_scope() {
+    let f = Fixture::new();
+    f.ok(&["init"]);
+    let repo = f.dir.join("repo/custom-skills");
+    let personal = f.dir.join("outside-skills");
+    fs::create_dir_all(&repo).unwrap();
+    fs::create_dir_all(&personal).unwrap();
+    fs::create_dir_all(f.dir.join(".grok")).unwrap();
+    fs::write(
+        f.dir.join(".grok/config.toml"),
+        format!(
+            "[skills]\npaths = [{:?}, {:?}]\n",
+            repo.to_str().unwrap(),
+            personal.to_str().unwrap()
+        ),
+    )
+    .unwrap();
+    f.script("grok", "#!/bin/sh\ncat \"$GROK_HOME/config.toml\"\n");
+    let selected = f.ok(&["grok", "--skills="]);
+    assert!(selected.contains(repo.to_str().unwrap()));
+    assert!(!selected.contains(personal.to_str().unwrap()));
+    let excluded = f.ok(&["grok", "--ignore", "repo-skills"]);
+    assert!(!excluded.contains(repo.to_str().unwrap()));
+    assert!(excluded.contains(personal.to_str().unwrap()));
+}
+
+#[test]
+fn grok_rejects_unrepresentable_vendor_hook_replacement() {
+    let f = Fixture::new();
+    f.ok(&["init"]);
+    for path in [
+        f.dir.join(".claude/settings.json"),
+        f.dir.join("repo/.claude/settings.json"),
+    ] {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(
+            path,
+            r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"true"}]}]}}"#,
+        )
+        .unwrap();
+    }
+    assert_rejected_before_staging(
+        &f,
+        &["grok", "--hooks="],
+        "cannot replace personal Claude hooks",
+    );
+}
+
 fn assert_rejected_before_staging(f: &Fixture, args: &[&str], message: &str) {
     let preview = f.run(&[args, &["--dry-run"]].concat());
     let launch = f.run(args);

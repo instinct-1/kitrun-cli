@@ -5,7 +5,7 @@ use serde_json::json;
 use std::{
     env, fs,
     os::unix::fs::symlink,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     process::Command,
 };
 use toml_edit::{Array, DocumentMut, Item, value};
@@ -31,6 +31,9 @@ pub(super) fn prepare(
         .filter(|p| !matches!(*p, "xai" | "grok"));
     let mut config = launch_config(plan, custom_provider)?;
     let selected = plan.manage_hooks.then(|| hooks(plan)).transpose()?;
+    if plan.manage_hooks {
+        check_vendor_hooks(&home, &plan.cwd)?;
+    }
     if alternate || plan.manage_skills || plan.manage_hooks || custom_provider.is_some() {
         let dir = run_dir.join("grok-home");
         fs::create_dir(&dir)?;
@@ -117,7 +120,7 @@ pub(super) fn prepare(
             }
         }
         if plan.manage_skills {
-            let mut paths = Array::new();
+            let mut paths = selected_skill_paths(&config, plan, &home)?;
             let mut ignore = config
                 .get("skills")
                 .and_then(|table| table.get("ignore"))
@@ -130,12 +133,6 @@ pub(super) fn prepare(
                         ignore.push(home.join(vendor).join(folder).to_string_lossy().as_ref());
                     }
                 }
-            } else if let Some(native_paths) = config
-                .get("skills")
-                .and_then(|table| table.get("paths"))
-                .and_then(|item| item.as_array())
-            {
-                paths = native_paths.clone();
             }
             if plan.selection.ignore_repo_skills {
                 let root = plan
@@ -197,16 +194,106 @@ pub(super) fn prepare(
     Ok(())
 }
 
+fn selected_skill_paths(config: &DocumentMut, plan: &Plan, home: &Path) -> Result<Array> {
+    let mut result = Array::new();
+    let Some(paths) = config
+        .get("skills")
+        .and_then(|v| v.get("paths"))
+        .and_then(|v| v.as_array())
+    else {
+        return Ok(result);
+    };
+    let root = crate::history::worktree(&plan.cwd)?;
+    for item in paths {
+        let path = item.as_str().context("Grok skill paths must be strings")?;
+        let expanded = if path == "~" {
+            home.to_path_buf()
+        } else if let Some(rest) = path.strip_prefix("~/") {
+            home.join(rest)
+        } else {
+            PathBuf::from(path)
+        };
+        let absolute = if expanded.is_absolute() {
+            expanded
+        } else {
+            plan.cwd.join(expanded)
+        };
+        let resolved = resolve_skill_path(&absolute)?;
+        let repository = resolved.starts_with(&root);
+        if (repository && !plan.selection.ignore_repo_skills)
+            || (!repository && plan.selection.skills.is_none())
+        {
+            result.push(path);
+        }
+    }
+    Ok(result)
+}
+
+fn resolve_skill_path(path: &Path) -> Result<PathBuf> {
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                normalized.pop();
+            }
+            other => normalized.push(other.as_os_str()),
+        }
+    }
+    let mut existing = normalized.as_path();
+    while !existing.exists() {
+        existing = existing
+            .parent()
+            .context("Grok skill path has no existing ancestor")?;
+    }
+    Ok(existing
+        .canonicalize()?
+        .join(normalized.strip_prefix(existing)?))
+}
+
 pub(super) fn validate(plan: &Plan, resume_id: Option<&str>) -> Result<()> {
     let provider = plan
         .provider
         .as_deref()
         .filter(|p| !matches!(*p, "xai" | "grok"));
-    launch_config(plan, provider)?;
+    let config = launch_config(plan, provider)?;
+    if plan.manage_skills {
+        let home = env::var_os("HOME")
+            .map(PathBuf::from)
+            .context("HOME is unset")?;
+        selected_skill_paths(&config, plan, &home)?;
+    }
     if plan.manage_hooks {
+        let home = env::var_os("HOME")
+            .map(PathBuf::from)
+            .context("HOME is unset")?;
+        check_vendor_hooks(&home, &plan.cwd)?;
         hooks(plan)?;
     }
     launch_instructions(&crate::config::grok_home()?, plan, resume_id)?;
+    Ok(())
+}
+
+fn check_vendor_hooks(home: &Path, cwd: &Path) -> Result<()> {
+    let root = crate::history::worktree(cwd)?;
+    for (vendor, paths) in [
+        (
+            "Claude",
+            &[".claude/settings.json", ".claude/settings.local.json"][..],
+        ),
+        ("Cursor", &[".cursor/hooks.json"][..]),
+        ("Codex", &[".codex/hooks.json"][..]),
+    ] {
+        if paths.iter().any(|path| has_hooks(&home.join(path))) {
+            for ancestor in cwd.ancestors().take_while(|p| p.starts_with(&root)) {
+                if paths.iter().any(|path| has_hooks(&ancestor.join(path))) {
+                    bail!(
+                        "Grok cannot replace personal {vendor} hooks while preserving repository {vendor} hooks"
+                    );
+                }
+            }
+        }
+    }
     Ok(())
 }
 
@@ -255,7 +342,15 @@ fn has_hooks(path: &Path) -> bool {
         return false;
     }
     crate::config::read_json::<serde_json::Value>(path)
-        .map(|value| value.get("hooks").is_some())
+        .map(|value| match value.get("hooks") {
+            None | Some(serde_json::Value::Null) => false,
+            Some(serde_json::Value::Object(events)) => events.values().any(|event| match event {
+                serde_json::Value::Array(entries) => !entries.is_empty(),
+                _ => true,
+            }),
+            Some(serde_json::Value::Array(entries)) => !entries.is_empty(),
+            Some(_) => true,
+        })
         .unwrap_or(true)
 }
 
