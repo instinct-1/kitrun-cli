@@ -5,6 +5,7 @@ mod config;
 mod content_index;
 mod history;
 mod model;
+mod run_files;
 
 use anyhow::{Context, Result, bail};
 use clap::{Arg, ArgAction, Command as Cli, builder::OsStringValueParser};
@@ -15,7 +16,6 @@ use std::{
     ffi::OsString,
     fs,
     os::unix::ffi::OsStringExt,
-    os::unix::fs::PermissionsExt,
     os::unix::process::ExitStatusExt,
     path::Path,
     process::{Command, ExitCode, Stdio},
@@ -270,11 +270,11 @@ fn run() -> Result<i32> {
         println!("{}", serde_json::to_string_pretty(&preview)?);
         return Ok(0);
     }
-    let run = history::run_dir()?;
-    fs::set_permissions(&run, fs::Permissions::from_mode(0o700))?;
-    admin::stage(&mut plan, &run)?;
+    let run_files = run_files::RunFiles::create(harness)?;
+    let run = run_files.path();
+    admin::stage(&mut plan, run)?;
     let mut monitor = if record.is_none() {
-        Some(history::begin(harness, cwd, plan.selection.clone(), &run)?)
+        Some(history::begin(harness, cwd, plan.selection.clone(), run)?)
     } else {
         None
     };
@@ -299,7 +299,7 @@ fn run() -> Result<i32> {
     }
     let resume = record.as_ref().map(|r| r.id.as_str());
     if harness == "codex" {
-        codex::prepare(&mut command, &plan, &run)?;
+        codex::prepare(&mut command, &plan, run)?;
         if let Some(id) = resume {
             if native_args
                 .peek()
@@ -325,20 +325,32 @@ fn run() -> Result<i32> {
         adapters::prepare(
             &mut command,
             &plan,
-            &run,
+            run,
             resume,
             monitor.as_ref().and_then(|m| m.id.as_deref()),
         )?;
     }
+    let unmanaged_grok_leader = harness == "grok"
+        && run.join("grok-home").is_dir()
+        && native_args.clone().any(|arg| {
+            let arg = arg.to_string_lossy();
+            arg == "--leader-socket" || arg.starts_with("--leader-socket=")
+        });
     command.args(native_args);
     credentials(&plan, &mut command)?;
     let mut resume_monitor = record
         .clone()
         .map(|record| history::ResumeMonitor::begin(record, plan.selection))
         .transpose()?;
-    let mut child = command
-        .spawn()
-        .with_context(|| format!("Starting {harness} in {}", cwd.display()))?;
+    run_files.attach(&mut command, unmanaged_grok_leader)?;
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(error) => {
+            run_files.spawn_failed();
+            return Err(error).with_context(|| format!("Starting {harness} in {}", cwd.display()));
+        }
+    };
+    drop(command);
     let (exited, status) = mpsc::sync_channel(1);
     let mut history_warning = None;
     let status = std::thread::scope(|scope| -> Result<_> {
@@ -384,6 +396,7 @@ fn run() -> Result<i32> {
             }
         }
     })?;
+    run_files.child_exited();
     if let Some(err) = history_warning {
         eprintln!("Could not record session metadata: {err:#}");
     }

@@ -15,7 +15,10 @@ impl Fixture {
         fs::create_dir_all(dir.join("repo")).unwrap();
         fs::create_dir_all(dir.join("bin")).unwrap();
         let f = Self { dir };
-        f.script("codex","#!/bin/sh\nprintf '%s\\n' \"$CODEX_HOME\" > \"$HOME/last-run\"\nprintf '%s\\n' \"$@\" > \"$HOME/argv\"\n[ \"$TEST_TOKEN\" = 'fixture value' ]\n");
+        f.codex_snapshot(
+            r#"printf '%s\n' "$@" > "$HOME/argv"
+        [ "$TEST_TOKEN" = 'fixture value' ]"#,
+        );
         f
     }
     fn script(&self, name: &str, text: &str) {
@@ -23,24 +26,40 @@ impl Fixture {
         fs::write(&p, text).unwrap();
         fs::set_permissions(p, fs::Permissions::from_mode(0o700)).unwrap();
     }
+    fn codex_snapshot(&self, script: &str) {
+        self.script(
+            "codex",
+            &format!(
+                r#"#!/bin/sh
+    printf '%s' "$CODEX_HOME" > "$HOME/last-run"
+    rm -rf "$HOME/snapshot"
+    cp -R "$CODEX_HOME" "$HOME/snapshot" || exit 1
+    {script}
+    "#
+            ),
+        );
+    }
     fn run(&self, args: &[&str]) -> Output {
         self.at("repo", args)
     }
     fn at(&self, cwd: &str, args: &[&str]) -> Output {
+        self.command(cwd, args).output().unwrap()
+    }
+    fn command(&self, cwd: &str, args: &[&str]) -> Command {
         let path = std::env::var_os("PATH").unwrap_or_default();
         let path = std::env::join_paths(
             std::iter::once(self.dir.join("bin")).chain(std::env::split_paths(&path)),
         )
         .unwrap();
-        Command::new(env!("CARGO_BIN_EXE_kitrun"))
+        let mut command = Command::new(env!("CARGO_BIN_EXE_kitrun"));
+        command
             .args(args)
             .env_clear()
             .env("HOME", &self.dir)
             .env("FIXTURE", &self.dir)
             .env("PATH", path)
-            .current_dir(self.dir.join(cwd))
-            .output()
-            .unwrap()
+            .current_dir(self.dir.join(cwd));
+        command
     }
     fn ok(&self, args: &[&str]) -> String {
         let o = self.run(args);
@@ -130,8 +149,7 @@ fn resolution_and_real_launch_agree() {
         "--model",
         "native model",
     ]);
-    let run = fs::read_to_string(f.dir.join("last-run")).unwrap();
-    let run = Path::new(run.trim());
+    let run = f.dir.join("snapshot");
     assert!(run.join("skills/same/SKILL.md").is_file());
     assert!(
         fs::read_to_string(run.join("AGENTS.md"))
@@ -257,12 +275,9 @@ fn repeatable_selections_preserve_registration_order_and_deduplicate_skills() {
         serde_json::from_str(&f.ok(&[&args[..], &["--dry-run"]].concat())).unwrap();
     assert_eq!(preview["skills"].as_array().unwrap().len(), 3);
     assert_eq!(preview["instructions"][0]["origin"], "standing");
-    f.script(
-        "codex",
-        "#!/bin/sh\nprintf '%s' \"$CODEX_HOME\" > \"$HOME/last-run\"\n",
-    );
+    f.codex_snapshot("");
     f.ok(&args);
-    let dir = PathBuf::from(fs::read_to_string(f.dir.join("last-run")).unwrap());
+    let dir = f.dir.join("snapshot");
     let hooks: Value = serde_json::from_slice(&fs::read(dir.join("hooks.json")).unwrap()).unwrap();
     assert_eq!(hooks["hooks"]["Stop"][0]["hooks"][0]["command"], "orca");
     assert_eq!(hooks["hooks"]["Stop"][1]["hooks"][0]["command"], "buzzer");
@@ -356,10 +371,7 @@ fn resume_resolves_current_profile_and_preserves_other_saved_selections() {
     }
     f.skill(".config/kitrun/skills", "saved");
     f.skill(".config/kitrun/skills", "different");
-    f.script(
-        "codex",
-        "#!/bin/sh\nprintf '%s' \"$CODEX_HOME\" > \"$HOME/last-run\"\n",
-    );
+    f.codex_snapshot("");
     f.ok(&["codex", "--resume", id, "-H", "alpha", "-s", "saved"]);
     f.settings(json!({"skillsDir":"skills","profilesDir":"profiles","harnesses":{"codex":{"hooks":["beta"],"skills":["different"]}}}));
     fs::write(
@@ -368,7 +380,7 @@ fn resume_resolves_current_profile_and_preserves_other_saved_selections() {
     )
     .unwrap();
     f.ok(&["codex", "--resume", id]);
-    let run = PathBuf::from(fs::read_to_string(f.dir.join("last-run")).unwrap());
+    let run = f.dir.join("snapshot");
     assert!(
         fs::read_to_string(run.join("hooks.json"))
             .unwrap()
@@ -437,12 +449,9 @@ fn discover_categories_and_expand_skill_globs() {
     let selected = preview("profile:work");
     assert_eq!(selected["skills"].as_array().unwrap().len(), 4);
     assert_eq!(selected["skills"][0]["origin"], "repository");
-    f.script(
-        "codex",
-        "#!/bin/sh\nprintf '%s' \"$CODEX_HOME\" > \"$HOME/last-run\"\n",
-    );
+    f.codex_snapshot("");
     f.ok(&["codex", "-s", "profile:work", "--ignore", "repo-skills"]);
-    let run = PathBuf::from(fs::read_to_string(f.dir.join("last-run")).unwrap());
+    let run = f.dir.join("snapshot");
     assert!(run.join("skills/rds-postgres/SKILL.md").is_file());
     assert!(!run.join("skills/example").exists());
 }
@@ -539,12 +548,9 @@ fn recursive_globs_match_zero_or_more_categories_for_all_content() {
         names("instructions"),
         ["aws/rds-root", "aws/db/pg/rds-two", "aws/db/rds-one"]
     );
-    f.script(
-        "codex",
-        "#!/bin/sh\nprintf '%s' \"$CODEX_HOME\" > \"$HOME/last-run\"\n",
-    );
+    f.codex_snapshot("");
     f.ok(&args);
-    let run = PathBuf::from(fs::read_to_string(f.dir.join("last-run")).unwrap());
+    let run = f.dir.join("snapshot");
     let hooks: Value = serde_json::from_slice(&fs::read(run.join("hooks.json")).unwrap()).unwrap();
     assert_eq!(hooks["hooks"]["Stop"].as_array().unwrap().len(), 3);
     assert_eq!(
@@ -965,5 +971,118 @@ fn bundled_admin_stages_embedded_bytes_even_if_init_cache_was_modified() {
             expected
         );
         assert!(!skill.join("unexpected.sh").exists());
+    }
+}
+
+#[test]
+fn disposable_files_are_cleaned_without_moving_codex_history() {
+    let f = Fixture::new();
+    f.ok(&["init"]);
+    fs::create_dir(f.dir.join(".codex")).unwrap();
+    fs::write(f.dir.join(".codex/config.toml"), "model = 'fixture'").unwrap();
+    let id = uuid::Uuid::new_v4().to_string();
+    f.codex_snapshot(&format!(
+        r#"if [ "$2" = resume ]; then
+    test -f "$FIXTURE/old-rollout"
+    exit $?
+fi
+mkdir -p "$CODEX_HOME/sessions" "$CODEX_HOME/archived_sessions"
+rollout="$CODEX_HOME/sessions/rollout-fixture-{id}.jsonl"
+echo '{{"type":"session_meta","payload":{{"id":"{id}"}}}}' > "$rollout"
+echo archived > "$CODEX_HOME/archived_sessions/native.jsonl"
+ln -s "$rollout" "$FIXTURE/old-rollout"
+sqlite3 "$CODEX_SQLITE_HOME/state_5.sqlite" "
+    create table threads(id, cwd, title, updated_at, rollout_path, archived, model_provider);
+    insert into threads values('{id}', '$PWD', 'fixture', 1, '$rollout', 0, 'fixture');
+"
+"#,
+    ));
+    f.ok(&["codex"]);
+    let run = PathBuf::from(fs::read_to_string(f.dir.join("last-run")).unwrap());
+    assert!(run.join("sessions").is_dir());
+    assert!(run.join("archived_sessions/native.jsonl").is_file());
+    assert_eq!(fs::read_dir(&run).unwrap().count(), 2);
+    assert!(f.dir.join(".codex/config.toml").is_file());
+    f.ok(&["codex", "--resume", &id]);
+    assert!(!Path::new(&fs::read_to_string(f.dir.join("last-run")).unwrap()).exists());
+
+    f.settings(json!({
+        "skillsDir": "skills", "profilesDir": "profiles",
+        "credentialHelpers": {"failed": {"command": "/usr/bin/false"}},
+        "targets": {"broken": {"provider": "fixture",
+            "harnesses": {"codex": {"env": {"TEST_TOKEN": {"helper": "failed"}}}}
+        }}
+    }));
+    assert!(!f.run(&["codex", "--target", "broken"]).status.success());
+    assert_eq!(
+        fs::read_dir(f.dir.join(".local/state/kitrun/runs"))
+            .unwrap()
+            .count(),
+        1
+    );
+
+    f.script("codex", "#!/nonexistent-kitrun-test-interpreter\n");
+    let result = f
+        .command("repo", &["codex"])
+        .env("PATH", f.dir.join("bin"))
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("Starting codex"));
+    assert_eq!(
+        fs::read_dir(f.dir.join(".local/state/kitrun/runs"))
+            .unwrap()
+            .count(),
+        1
+    );
+
+    f.codex_snapshot("exit 12");
+    assert_eq!(f.run(&["codex"]).status.code(), Some(12));
+    assert!(!Path::new(&fs::read_to_string(f.dir.join("last-run")).unwrap()).exists());
+}
+
+#[test]
+fn launcher_interruption_defers_cleanup_until_native_child_exits() {
+    let f = Fixture::new();
+    f.ok(&["init"]);
+    f.script(
+        "codex",
+        r#"#!/bin/sh
+printf '%s' "$CODEX_HOME" > "$HOME/.last-run"
+mv "$HOME/.last-run" "$HOME/last-run"
+while [ -d "$HOME" ] && [ ! -f "$HOME/finish-native" ]; do sleep 0.05; done
+test -f "$CODEX_HOME/config.toml" && touch "$HOME/native-finished"
+"#,
+    );
+    let mut wrapper = f
+        .command("repo", &["codex"])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let wait_for = |path: &Path| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            if path.is_file() {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "{}", path.display());
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    };
+    let marker = f.dir.join("last-run");
+    wait_for(&marker);
+    let run = PathBuf::from(fs::read_to_string(marker).unwrap());
+    wrapper.kill().unwrap();
+    wrapper.wait().unwrap();
+    f.script("kimi", "#!/bin/sh\nexit 0\n");
+    f.ok(&["kimi"]);
+    assert!(run.join("config.toml").is_file());
+    fs::write(f.dir.join("finish-native"), "").unwrap();
+    wait_for(&f.dir.join("native-finished"));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while run.exists() {
+        assert!(std::time::Instant::now() < deadline, "{}", run.display());
+        f.ok(&["kimi"]);
     }
 }

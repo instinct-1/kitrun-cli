@@ -33,19 +33,6 @@ pub fn state_root() -> Result<PathBuf> {
         .unwrap_or(home()?.join(".local/state"))
         .join("kitrun"))
 }
-pub fn run_dir() -> Result<PathBuf> {
-    let runs = state_root()?.join("runs");
-    fs::create_dir_all(&runs)?;
-    let path = runs.join(Uuid::new_v4().to_string());
-    let mut builder = fs::DirBuilder::new();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        builder.mode(0o700);
-    }
-    builder.create(&path)?;
-    Ok(path)
-}
 fn key(s: &str) -> String {
     s.as_bytes().iter().map(|x| format!("{x:02x}")).collect()
 }

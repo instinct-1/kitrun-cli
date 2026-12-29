@@ -70,6 +70,20 @@ Kitrun SHALL isolate each launch from other sessions in the same repository. Lau
 - **WHEN** two OpenCode sessions select different targets in the same repository while the ordinary background service is running
 - **THEN** each session uses its own credentials, exact model, skills, and native hook behavior. The existing service retains its configuration.
 
+### Requirement: Run file retention
+
+Kitrun SHALL remove disposable files from a private launch once it can determine the launcher, native process, and its tracked helpers have released the launch. Kitrun SHALL preserve native history and keep Codex session and archive paths in place. Later launches SHALL check for abandoned managed runs. If ownership or process use is uncertain, Kitrun SHALL retain the affected run files for manual inspection.
+
+#### Scenario: Dispose of a private launch
+
+- **WHEN** preparation or process start fails, or the native process exits and its helpers have released the run
+- **THEN** Kitrun removes the disposable run files and leaves native history accessible at its original paths.
+
+#### Scenario: Recover an abandoned run
+
+- **WHEN** a later launch finds a managed run whose launcher was interrupted
+- **THEN** Kitrun removes disposable files only after the native process and tracked helpers release the run. A Grok leader socket defers removal.
+
 ### Requirement: Shared targets and harness defaults
 
 A target SHALL support shared provider and credential settings. Each supported harness SHALL have its own model mappings, default model, and credential variable binding. A harness MAY select a default target.
