@@ -50,3 +50,11 @@
 - [x] 6.6 Remove released run files. Verify retained transcript paths, pre-spawn failure, and deferred cleanup.
 - [x] 6.7 Define and exercise installer review, replacement, and recovery. Update first-use commands.
 - [x] 6.8 Record a disposition for each scenario and separate results by platform. Keep unresolved acceptance checks open.
+
+## 7. Code review board fixes
+
+- [x] 7.1 Preserve native Claude settings priority and verify effective project, local and managed hooks.
+- [x] 7.2 Preserve Codex configuration paths, hook sources, prompt recall and file-backed credentials across launches.
+- [x] 7.3 Resolve native skill identities, compose skill profiles and retain repository-owned Grok sources.
+- [x] 7.4 Reconcile interrupted launches and prevent stale selections or overlapping managed conversation writers.
+- [x] 7.5 Check installer staging, selector impact and default hook replacement before publication.
