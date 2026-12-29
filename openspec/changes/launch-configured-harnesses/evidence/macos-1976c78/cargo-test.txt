@@ -1,0 +1,74 @@
+   Compiling proc-macro2 v1.0.113
+   Compiling serde_core v1.0.230
+   Compiling utf8parse v0.2.2
+   Compiling serde_json v1.0.157
+   Compiling is_terminal_polyfill v1.70.2
+   Compiling clap_lex v1.1.2
+   Compiling clap_builder v4.6.10
+   Compiling toml_datetime v0.7.5+spec-1.1.0
+   Compiling toml_writer v1.2.0+spec-1.1.0
+   Compiling toml_parser v1.1.7+spec-1.1.0
+   Compiling toml_edit v0.23.10+spec-1.0.0
+   Compiling clap_derive v4.6.9
+   Compiling serde_derive v1.0.230
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4.45s
+     Running unittests src/main.rs (target/debug/deps/kitrun-63f14e287ef6bbe7)
+
+running 13 tests
+test history::tests::keys_and_sql_are_safe ... ok
+test config::tests::selector_validation_and_splitting ... ok
+test config::tests::relative_paths_and_missing_variables ... ok
+test config::tests::jsonc_preserves_strings_and_removes_comments ... ok
+test history::tests::picker_retries_and_cancels ... ok
+test history::tests::kimi_hooks_identify_only_their_own_run ... ok
+test history::tests::isolated_rollouts_find_only_valid_ids ... ok
+test run_files::tests::grok_leader_keeps_private_config_and_shared_history ... ok
+test adapters::tests::kimi_exposes_effective_skills_in_a_private_directory ... ok
+test adapters::tests::native_identity_and_private_opencode_server ... ok
+test history::tests::only_supported_harnesses_get_preassigned_ids ... ok
+test history::tests::batched_sqlite_lookup_preserves_large_history_eligibility ... ok
+test history::tests::picker_filters_linked_worktrees_and_stale_records ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.48s
+
+     Running tests/launch.rs (target/debug/deps/launch-a0fcbddc6cc1e6c0)
+
+running 22 tests
+test invalid_selector_and_unsupported_hook_stop_launch ... ok
+test preview_and_launch_agree_on_adapter_target_errors ... ok
+test preview_and_launch_reject_invalid_native_configs_before_staging ... ok
+test explicit_setup_and_bundled_admin ... ok
+test explicit_empty_skills_skip_personal_discovery_and_keep_repository_skills ... ok
+test bundled_admin_rejects_profile_and_installer_collisions ... ok
+test ambiguous_and_unmatched_category_selectors_fail_before_launch ... ok
+test strict_kitrun_settings_report_unknown_fields_in_preview_and_launch ... ok
+test preview_identifies_native_model_and_missing_mappings_stop_before_helpers ... ok
+test preview_and_launch_reject_invalid_hook_profiles_before_staging ... ok
+test bundled_admin_stages_embedded_bytes_even_if_init_cache_was_modified ... FAILED
+test target_defaults_take_precedence_over_harness_model ... ok
+test claude_preserves_hook_disable_settings_and_rejects_conflicts ... ok
+test disposable_files_are_cleaned_without_moving_codex_history ... ok
+test discover_categories_and_expand_skill_globs ... ok
+test recursive_globs_match_zero_or_more_categories_for_all_content ... ok
+test launcher_interruption_defers_cleanup_until_native_child_exits ... ok
+test repeatable_selections_preserve_registration_order_and_deduplicate_skills ... ok
+test interrupted_codex_resume_saves_only_after_a_new_turn_on_the_exact_thread ... ok
+test resume_resolves_current_profile_and_preserves_other_saved_selections ... ok
+test resolution_and_real_launch_agree ... ok
+test configured_paths_are_independent_of_worktree_and_missing_variables_fail_early ... ok
+
+failures:
+
+---- bundled_admin_stages_embedded_bytes_even_if_init_cache_was_modified stdout ----
+
+thread 'bundled_admin_stages_embedded_bytes_even_if_init_cache_was_modified' panicked at tests/launch.rs:970:56:
+called `Result::unwrap()` on an `Err` value: Os { code: 2, kind: NotFound, message: "No such file or directory" }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    bundled_admin_stages_embedded_bytes_even_if_init_cache_was_modified
+
+test result: FAILED. 21 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.58s
+
+error: test failed, to rerun pass `--test launch`

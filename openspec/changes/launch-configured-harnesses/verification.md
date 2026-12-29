@@ -8,7 +8,7 @@ An independent verifier records the tested build, harness version, platform, obs
 
 ## Acceptance results
 
-The [disposition](evidence/disposition.md) maps all 52 scenarios to observations and gaps. The [pairing matrix](evidence/pairings.md) records both platforms for repeated scenarios and the native launch and installer matrices. These records preserve the original pass criteria below. The [independent verification summary](evidence/independent-verification.md) describes earlier runs.
+The [disposition](evidence/disposition.md) maps all 57 scenarios to observations and gaps. The [pairing matrix](evidence/pairings.md) records both platforms for repeated scenarios and the native launch and installer matrices. These records preserve the original pass criteria below. The [independent verification summary](evidence/independent-verification.md) describes earlier runs.
 
 ### Reuse of evidence
 
@@ -487,3 +487,53 @@ A native loopback run can prove the exact endpoint/model, marker, history or iso
 - **Pass:** The preview and generated native configuration contain the expected matches once. An unsupported hook stops the launch.
 - **Evidence:** evidence/categorized-skills/
 - **Scope:** session-content
+
+## guided-installation: Installer source review
+
+### Scenario: Review a pinned GitHub import
+
+- **Surface:** cli
+- **Drive:** Select a GitHub fixture skill containing an executable and an internal symlink. Inspect the approval screen and the destination before approving.
+- **Pass:** The preview identifies the URL, full commit, selected path, changes, scripts, link targets, and dependencies. Publication waits for approval and uses the reviewed revision.
+- **Evidence:** evidence/installer-recovery/codex-macos.md
+- **Scope:** guided-installation
+
+## guided-installation: Installer conflicts and recovery
+
+### Scenario: Resolve an existing destination
+
+- **Surface:** cli
+- **Drive:** Stage a differing instruction over an existing file, inspect the options, and approve replacement in a separate run. Restore the backup.
+- **Pass:** The diff and keep, rename, and replace choices appear. The replacement preserves a backup with the original bytes and mode.
+- **Evidence:** evidence/installer-recovery/codex-macos.md
+- **Scope:** guided-installation
+
+## guided-installation: Installer conflicts and recovery
+
+### Scenario: Resume after content publication
+
+- **Surface:** cli
+- **Drive:** Stop between publishing approved content and applying its profile entry. Retry twice. Repeat with a conflicting concurrent edit.
+- **Pass:** Retry verifies the installed content and adds the pending entry once. Content is unchanged on retry. A conflicting edit is preserved pending renewed approval.
+- **Evidence:** evidence/installer-recovery/codex-macos.md
+- **Scope:** guided-installation
+
+## harness-launch: Run file retention
+
+### Scenario: Dispose of a private launch
+
+- **Surface:** cli
+- **Drive:** Exercise preparation and spawn failures and a normal native exit. Check the managed run files and the original native session and archive paths.
+- **Pass:** Kitrun removes the disposable files after all tracked users release their run. Native history remains accessible at its original paths.
+- **Evidence:** evidence/run-file-retention.md
+- **Scope:** harness-launch
+
+## harness-launch: Run file retention
+
+### Scenario: Recover an abandoned run
+
+- **Surface:** cli
+- **Drive:** Interrupt the launcher, relaunch while its child is active, then relaunch again after the child exits. Repeat with a Grok leader socket present.
+- **Pass:** The active child and Grok socket defer cleanup. A later launch removes the disposable files after release.
+- **Evidence:** evidence/run-file-retention.md
+- **Scope:** harness-launch
